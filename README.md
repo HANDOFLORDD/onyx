@@ -48,6 +48,11 @@ Grab the latest Windows 10/11 (x64) build from [**GitHub Releases**](https://git
    - Clean per-user install into `%LOCALAPPDATA%\Programs\Onyx` (**no admin rights required**).
    - Optional *"Start Onyx automatically when Windows starts"* checkbox built in.
 2. **Portable ZIP:** Download **`Onyx-v4.3.1-win64-portable.zip`** → extract anywhere → double-click **`onyx.exe`**.
+3. **Scoop (CLI):**
+   ```powershell
+   scoop bucket add handoflordd https://github.com/HANDOFLORDD/scoop-bucket
+   scoop install handoflordd/onyx
+   ```
 
 > **SmartScreen note:** Because Onyx is an independent free open-source release without a paid EV code-signing certificate, Windows SmartScreen may show a one-time *"More info → Run anyway"* prompt on first launch. You can verify every download against `SHA256SUMS.txt` or compile straight from source in under 30 seconds below.
 
