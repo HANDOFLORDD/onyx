@@ -1122,7 +1122,7 @@ impl<'a> DrawCanvas<'a> {
             self.stroke_circle(cx, cy, r, stroke_w, color);
             return;
         }
-        let segments = 48;
+        let segments = 96;
         let max_angle = p * std::f32::consts::TAU;
         let start = -std::f32::consts::FRAC_PI_2;
         unsafe {

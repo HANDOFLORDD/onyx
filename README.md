@@ -5,15 +5,15 @@
 # ONYX
 
 ### The Native Rust Dynamic Island & Desktop Notch for Windows 11
-**1.3 MB standalone binary · ~20 MB private RAM · 360 Hz GPU Direct2D · Zero Electron · Auto-Hides in Games**
+**Think NotchNook + Boring Notch + EarTrumpet + Dropover — rebuilt from scratch in a 1.3 MB pure-Rust binary**
 
 [![Release](https://img.shields.io/github/v/release/HANDOFLORDD/onyx?color=10b981&label=Download&style=for-the-badge)](https://github.com/HANDOFLORDD/onyx/releases/latest)
-[![License: GPL-3.0](https://img.shields.io/badge/License-GPL--3.0-10b981?style=for-the-badge)](LICENSE)
+[![Downloads](https://img.shields.io/github/downloads/HANDOFLORDD/onyx/total?color=0ea5e9&label=Downloads&style=for-the-badge)](https://github.com/HANDOFLORDD/onyx/releases)
 [![Binary Size](https://img.shields.io/badge/Binary%20Size-1.3%20MB-06b6d4?style=for-the-badge)](#onyx-vs-electron-notch-apps)
-[![Built with Rust](https://img.shields.io/badge/Built%20with-Rust%20%2B%20Direct2D-f97316?style=for-the-badge&logo=rust&logoColor=white)](#building-from-source)
-[![Windows 11](https://img.shields.io/badge/Platform-Windows%2011%20x64-0ea5e9?style=for-the-badge)](#quick-install-10-seconds)
+[![Built with Rust](https://img.shields.io/badge/Pure%20Rust-Direct2D%20360Hz-f97316?style=for-the-badge&logo=rust&logoColor=white)](#building-from-source)
+[![License: GPL-3.0](https://img.shields.io/badge/License-GPL--3.0-10b981?style=for-the-badge)](LICENSE)
 
-[Download Latest Release](https://github.com/HANDOFLORDD/onyx/releases/latest) · [Features](#everything-inside-the-notch) · [Multi-Sport Live Scores](#live-multi-sport-scores-zero-api-key-needed) · [Build from Source](#building-from-source)
+[Download Latest Release (v4.3.0)](https://github.com/HANDOFLORDD/onyx/releases/latest) · [Features](#everything-inside-the-notch) · [Comparison](#onyx-vs-electron-notch-apps) · [FAQ](#faq) · [Build from Source](#building-from-source)
 
 <br />
 
@@ -23,68 +23,74 @@
 
 ---
 
-## What Is Onyx?
+## Why Onyx?
 
-**Onyx** brings a buttery-smooth, macOS-style **Dynamic Island / Notch** to Windows 11 — written **100% in pure Rust** on top of **Direct2D + DirectComposition + DirectWrite**, with **zero Electron, zero Chromium, zero WebView2, and zero bloat**.
+Most Dynamic Island / Notch apps on Windows wrap an entire Chromium browser (Electron / WebView2), burning **200–500 MB of RAM**, stuttering at 30–60 FPS, blocking mouse clicks underneath, and tanking FPS in fullscreen games.
 
-Hover the top center of your screen (or press `Alt + Space`) to smoothly expand a modular desktop command hub: control **Media & Per-App Audio Mixing**, drop files onto a **Drag-and-Drop File Shelf**, track **Live Multi-Sport Scores**, run a **Focus Timer**, monitor **CPU / GPU / RAM**, launch **your own pinned apps**, and browse **Clipboard History** — then watch it melt back into a razor-clean pill that **completely vanishes in fullscreen games at ~0% CPU**.
+**Onyx** is engineered from the ground up in **100% pure Rust** on **Direct2D + DirectComposition + DirectWrite + WASAPI** — zero Electron, zero WebView2, zero Node, zero accounts, and zero telemetry.
 
-- **1.3 MB single native `.exe`** — no runtimes, no browser engine, no background Node/Electron servers.
-- **~20 MB private RAM** idle & **true 360 Hz / VSync spring physics** locked to `DwmFlush`.
-- **Gaming Zero-Resource Mode** — automatically hides the window, trims working set, and pauses background pollers the instant you launch any fullscreen or borderless game.
-- **Zero accounts, zero telemetry, 100% open source (GPL-3.0).**
+Hover the top center of your screen (or press `Alt + Space`) to smoothly expand a modular desktop command hub — then watch it melt back into a razor-clean OLED pill that **completely vanishes in fullscreen games at ~0% CPU**.
+
+- **1.3 MB standalone `.exe`** — no runtimes, no browser engine, no background Electron servers.
+- **~15–20 MB private RAM** idle & **true 60–360 Hz VSync spring physics** locked to `DwmFlush`.
+- **Gaming Zero-Resource Mode** — automatically hides the window, trims working set, and pauses background pollers the instant you enter any fullscreen or borderless game.
+- **Exact Dynamic Hitbox (`SetWindowRgn`)** — clicks around or underneath the collapsed pill pass straight through to your desktop and browser tabs.
+- **100% Free & Open Source (`GPL-3.0-or-later`)** — zero paywalls, zero sign-ins, zero tracking.
 
 ---
 
 ## Quick Install (10 Seconds)
 
-Download the latest Windows x64 release from [**GitHub Releases**](https://github.com/HANDOFLORDD/onyx/releases/latest):
+Grab the latest Windows 10/11 (x64) build from [**GitHub Releases**](https://github.com/HANDOFLORDD/onyx/releases/latest):
 
-1. **Windows Installer (Recommended):** Download **`OnyxSetup-v4.2.0-x64.exe`** → Next → Install.
-   - Per-user install into `%LOCALAPPDATA%\Programs\Onyx` (**no admin rights required**).
-   - Optional *"Start Onyx automatically with Windows"* checkbox built in.
-2. **Portable ZIP:** Download **`Onyx-v4.2.0-win64-portable.zip`** → extract anywhere → double-click **`onyx.exe`**.
+1. **Windows Installer (Recommended):** Download **`OnyxSetup-v4.3.0-x64.exe`** → Next → Install.
+   - Clean per-user install into `%LOCALAPPDATA%\Programs\Onyx` (**no admin rights required**).
+   - Optional *"Start Onyx automatically when Windows starts"* checkbox built in.
+2. **Portable ZIP:** Download **`Onyx-v4.3.0-win64-portable.zip`** → extract anywhere → double-click **`onyx.exe`**.
 
-> **First-run note:** Release binaries are currently unsigned (free indie open-source project), so Windows SmartScreen may show a one-time *"More info → Run anyway"* prompt. Verify downloads via `SHA256SUMS.txt` or build straight from source below.
+> **SmartScreen note:** Because Onyx is an independent free open-source release without a paid EV code-signing certificate, Windows SmartScreen may show a one-time *"More info → Run anyway"* prompt on first launch. You can verify every download against `SHA256SUMS.txt` or compile straight from source in under 30 seconds below.
 
 ---
 
 ## Onyx vs. Electron / WebView2 Notch Apps
 
-| | **Onyx (v4.2)** | Typical Electron / WebView2 Notch Apps |
+| | **Onyx (v4.3)** | Typical Electron / WebView2 Notch Apps |
 | --- | --- | --- |
 | **Rendering Engine** | **Pure Rust + Direct2D + DirectComposition** | Chromium / Electron / WebView2 |
-| **Installer / Binary Size** | **~1.3 MB single `.exe`** | 80 – 250 MB |
-| **Idle Memory (Private)** | **~20 MB** | 200 – 500+ MB |
-| **Animation Smoothness** | **Native 60–360 Hz VSync (`DwmFlush`)** | 30–60 FPS web DOM lag |
+| **Binary Size** | **~1.3 MB single `.exe`** | 80 – 250 MB |
+| **Idle Memory (Private)** | **~15 – 20 MB** | 200 – 500+ MB |
+| **Animation Frame Rate** | **Native 60–360 Hz VSync (`DwmFlush`)** | 30–60 FPS web DOM lag |
 | **Gaming Mode** | **Auto-hides completely + trims RAM + 0% GPU** | Stays rendered / steals focus or FPS |
-| **Hitbox Footprint** | **Exact dynamic window region (`SetWindowRgn`)** — clicks underneath pass straight through | Invisible overlay blocks clicks |
-| **Per-App Audio Mixer** | **Built-in native WASAPI mixer with real app icons** | Master volume only (or broken) |
-| **Multi-Sport Live Scores** | **Built-in (Football, NBA, NFL, NHL, MLB — zero API key)** | None |
-| **Price & Telemetry** | **100% Free & Open Source (GPL-3.0), zero tracking** | Paid / freemium / analytics |
+| **Click-Through Hitbox** | **Exact dynamic `SetWindowRgn` region** | Invisible overlay blocks browser tabs |
+| **Per-App Audio Mixer** | **Native WASAPI mixer + real Windows app icons** | Master volume only (or broken) |
+| **Focus Timer** | **Interactive chronograph dial + Break mode + 7-day insights** | Basic countdown or none |
+| **Live Sports Scores** | **Built-in (Football, NBA, NFL, NHL, MLB — zero API key)** | None |
+| **License & Privacy** | **100% Free & Open Source (GPL-3.0), zero telemetry** | Paid / freemium / analytics |
 
 ---
 
 ## Everything Inside the Notch
 
-Every tab can be **toggled on/off** and **drag-reordered** (press and hold any tab header to rearrange!):
+Every module can be **toggled on/off** and **drag-reordered** (press and hold any tab header to rearrange your dock!):
 
 - **Media + Per-App Studio Audio Mixer:**
-  - Native Windows SMTC + WASAPI audio oracle tracks YouTube, Spotify, Brave, Chrome, VLC, mpv, RustyStreams, and more — with crisp full-bleed artwork, Arabic/RTL title shaping, live 5-band audio visualizer, smooth seek bar, and multi-session switcher.
+  - Native Windows SMTC + WASAPI audio oracle tracks YouTube, Spotify, Brave, Chrome, Edge, VLC, mpv, RustyStreams, and more — with crisp full-bleed artwork, Arabic/RTL title shaping, live 5-band audio visualizer, smooth seek scrubbing, and multi-session switching.
   - **1-Click Per-App Mixer:** Adjust volume or mute Discord, Spotify, your browser, and games individually right inside the notch — complete with real Windows app icons and a 1-click **Audio Output Device Switcher**.
-- **File Shelf (AirDrop-Style Drop Zone):**
-  - Drag any file, folder, or screenshot straight onto the notch at the top of your screen. It stays parked in the Shelf while you switch windows or folders — then drag it right back out wherever you want.
-- **Live Multi-Sport Scores & Matchday Reminders:**
-  - Follow any team across **Football / Soccer, NBA, NFL, NHL, and MLB** with dark-calibrated HD crests, live score & clock pill, goal flash alerts, 5-game form strip, upcoming schedule in your local timezone, and optional **1h / 30m / 15m** pre-match alerts.
-- **Focus Timer (Persistent History):**
-  - Pomodoro & custom focus sessions (`25m / 45m / 60m`) with live countdown right inside the collapsed idle pill and persistent daily session history saved locally.
+- **Interactive Focus Studio (Pomodoro + Deep Work Chronograph):**
+  - **Tactile Chronograph Wheel:** Grab and drag directly around the 96-segment GPU ring (or scroll the mouse wheel / click `−` `+`) to dial any Focus (`5m–180m`) or Break (`1m–60m`) session.
+  - **Focus & Break Modes:** One-click presets (`25m / 45m / 60m / 90m` Focus · `5m / 10m / 15m / 20m` Break), universal activity tags (`Deep Work`, `Code`, `Study`, `Create`, `Read`, `Write`), live countdown inside the collapsed idle pill, and a 1-click `5m Break` prompt when your sprint finishes.
+  - **Persistent Daily & 7-Day Insights:** Saves completed sessions locally, tracks daily streaks, breaks down Today and Yesterday's sessions, and lets you hover any bar in the 7-day chart for exact daily totals.
+- **File Shelf (AirDrop / Dropover-Style Drop Zone):**
+  - Drag any file, folder, or screenshot straight onto the notch at the top of your screen. It stays parked in the Shelf while you switch windows — then drag it right back out wherever you want.
+- **Live Multi-Sport Scores & Matchday Reminders (Zero API Key):**
+  - Follow any team across **Football / Soccer, NBA, NFL, NHL, and MLB** with dark-calibrated HD crests, live score & clock pill, goal/score flash alerts, 5-game form strip, upcoming schedule in your local timezone, and optional **1h / 30m / 15m** pre-match alerts.
 - **System Telemetry & Customizable Quick-Launch Dock:**
-  - Real-time CPU load, GPU temperature/VRAM (`nvidia-smi` / DXGI), RAM usage, and live network download/upload sparkline.
-  - **4 Customizable App Slots:** Click **`+ Add App`** (or hover the corner edit button / right-click any slot) to pin **any `.exe` or `.lnk` on your PC** (Discord, Spotify, Steam, VS Code, Terminal, Lumen, etc.) — Onyx automatically extracts its real Windows icon!
+  - Live CPU load, GPU temperature/VRAM (`nvidia-smi` / DXGI), RAM usage, and real-time network download/upload sparkline.
+  - **4 Customizable App Slots:** Click **`+ Add App`** (or hover the edit corner / right-click any slot) to pin **any `.exe` or `.lnk` on your PC** (Discord, Spotify, Steam, VS Code, Terminal, etc.) — Onyx automatically extracts its real Windows icon.
   - Built-in **Mic Mute**, **Keep Awake** (prevents display/PC sleep while toggled on), and **Screen Snip** (`Win + Shift + S`).
 - **Clipboard Vault & Quick Notes:**
   - Automatic local clipboard history with 1-click copy & pin, plus lightweight scratchpad notes.
-- **4 Hand-Crafted Themes & Full Customization (`Style` Tab):**
+- **4 Hand-Crafted Themes & Deep Customization (`Style` Tab):**
   - **Obsidian OLED** (`#000000` true black + OLED pixel shift), **Liquid Glass** (GPU frosted blur), **Titanium Ceramic**, and **Graphite Velvet**.
   - 6 accent colors, 5 notch shapes (*Fluid Pill, Soft Round, Sharp Arch, Bezel Notch, Split Island*), 3 scales (*Compact, Standard, Spacious*), and 7 idle pill modes.
 
@@ -92,32 +98,62 @@ Every tab can be **toggled on/off** and **drag-reordered** (press and hold any t
 
 ## Live Multi-Sport Scores (Zero API Key Needed)
 
-**No sign-up, no API keys, and no configuration files required!**  
-Onyx pulls live scores, fixtures, standings, and dark-mode team crests directly from ESPN's free public sports endpoints (`site.api.espn.com`) across:
+**No sign-up, no API keys, and no config files required!**  
+Onyx pulls live scores, fixtures, standings, and dark-mode team crests directly from ESPN's free public read-only sports endpoints (`site.api.espn.com`) across:
 
 - **Football / Soccer** — La Liga, Premier League, Champions League, Serie A, Bundesliga, Ligue 1, Saudi Pro League, MLS, and clubs worldwide
 - **NBA** (Basketball) · **NFL** (American Football) · **NHL** (Hockey) · **MLB** (Baseball)
 
-Just open the **Sport** tab, pick a sport filter (**Football / NBA / NFL / NHL / MLB**) or type any team name in the search box, and click your team. Everything updates automatically in your local timezone.
+Just open the **Sport** tab, pick a league filter (**Football / NBA / NFL / NHL / MLB**) or type any team name in the search box, and click your team. Everything converts automatically to your local timezone.
 
-*(Note: Live scores use ESPN's public read-only JSON feeds and only connect when the Sport tab is enabled; turning the Sport tab off makes zero sports network requests.)*
+*(Turning off the Sport module makes zero sports network requests.)*
 
 ---
 
 ## Controls & Shortcuts
 
-- **Hover top-center edge** — Smoothly expands the notch (smart hover-intent prevents accidental triggers).
-- **`Alt + Space`** — Global toggle expand/collapse from anywhere.
-- **Middle-click collapsed pill** — Instant system mute toggle.
-- **Right-click collapsed pill or tray icon** — Quick theme, idle-pill, pin, and gaming-mode menu.
-- **Drag any tab label** — Press, hold briefly, and drag left/right to reorder your tabs.
-- **Right-click any System app slot** — Choose a new app (`.exe` / `.lnk`) or clear the slot.
+| Action | Gesture / Shortcut |
+| --- | --- |
+| Expand / collapse notch | **Hover top-center edge** or press **`Alt + Space`** |
+| Instant mute toggle | **Middle-click** the collapsed pill |
+| Quick settings & theme menu | **Right-click** the collapsed pill or tray icon |
+| Reorder tabs | **Press, hold & drag** any tab label left or right |
+| Dial Focus timer duration | **Drag around the chronograph wheel**, scroll mouse wheel, or click `−` / `+` |
+| Customize System app slots | **Click `+ Add App`** or **right-click** any quick-launch slot |
+
+---
+
+## FAQ
+
+<details>
+<summary><b>Does Onyx affect gaming FPS or trigger anti-cheat?</b></summary>
+<br />
+No. Onyx runs purely in standard user-mode (no kernel drivers, no DLL injection, no game hooks). When <b>Gaming Zero-Resource Mode</b> is enabled (on by default), Onyx detects fullscreen/borderless games, hides its window completely, pauses background pollers, and trims its working set to ~0% CPU / 0% GPU.
+</details>
+
+<details>
+<summary><b>Is Onyx safe for OLED monitors?</b></summary>
+<br />
+Yes. The default <b>Obsidian OLED</b> theme uses true <code>#000000</code> pixels, subtle dim typography, and optional built-in <b>OLED Pixel Shift</b> that gently shifts the idle pill to prevent static burn-in.
+</details>
+
+<details>
+<summary><b>Does Onyx send any telemetry or require an account?</b></summary>
+<br />
+Never. Zero telemetry, zero analytics, zero login. The only optional outbound requests Onyx ever makes are read-only JSON/crest fetches to ESPN's public endpoints when you have the <b>Sport</b> tab enabled. All settings, focus history, and clipboard vault data stay 100% local under <code>%APPDATA%\Onyx\</code>.
+</details>
+
+<details>
+<summary><b>Why did Windows SmartScreen warn me on the installer?</b></summary>
+<br />
+Onyx is a free community open-source project without a paid Authenticode certificate. Every release includes <code>SHA256SUMS.txt</code>, and you can inspect every line of Rust source code and build the exact binary yourself in under 30 seconds.
+</details>
 
 ---
 
 ## Building From Source
 
-Requires Windows 10/11 (x64) and [Rust](https://rustup.rs/) (stable MSVC toolchain — zero external C++ libraries or vcpkg needed):
+Requires Windows 10/11 (x64) and [Rust](https://rustup.rs/) (stable MSVC toolchain — zero external C++ libraries or vcpkg required):
 
 ```powershell
 git clone https://github.com/HANDOFLORDD/onyx.git
@@ -130,9 +166,12 @@ All user preferences, focus history, and caches are stored locally under `%APPDA
 
 ---
 
-## Contributing & License
+## Support & Contributing
 
-Pull requests, bug reports, new themes, and feature ideas are welcome!
+If Onyx replaced a 300 MB Electron utility on your desktop, **drop a star ⭐ on this repo** so more Windows users can find it!  
+Pull requests, bug reports, new themes, and feature ideas are always welcome via [GitHub Issues](https://github.com/HANDOFLORDD/onyx/issues).
+
+### License
 
 Onyx is licensed under the **GNU General Public License v3.0 or later (`GPL-3.0-or-later`)** — see [`LICENSE`](LICENSE).
 

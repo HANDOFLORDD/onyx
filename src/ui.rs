@@ -63,9 +63,14 @@ pub enum UiAction {
     FocusPreset(u32),
     FocusAdjust(i32),
     FocusCycleTag,
+    FocusToggleMode,
+    FocusStartBreak,
+    FocusStartFresh,
+    FocusWheelDrag,
     FocusToggle,
     FocusReset,
     FocusLogEarly,
+    FocusDayBar(u8),
     // Sport
     SportOpenPicker,
     SportClosePicker,
@@ -161,6 +166,7 @@ pub struct UiFrameInput<'a> {
     pub dragging_tab: Option<(TabId, f32)>,
     pub dragging_vol_active: bool,
     pub dragging_seek_active: bool,
+    pub dragging_focus_wheel: bool,
     pub dragging_app_vol_key: Option<&'a str>,
     pub cfg: &'a OnyxConfig,
     pub pal: &'a ThemePalette,
@@ -478,9 +484,10 @@ fn draw_split_satellite_bubble(
     let cy = by + r;
     let ico_sz = (bh - 10.0).clamp(15.0, 20.0).round();
     if inp.focus.running || inp.focus.finished {
+        let dot_col = if inp.focus.finished || inp.focus.is_break() { pal.amber } else { pal.accent };
         c.stroke_circle(cx, cy, r - 5.5, 1.8, pal.track_bg.fade(alpha));
-        c.draw_arc_progress(cx, cy, r - 5.5, inp.focus.progress(), 1.8, pal.accent.fade(alpha));
-        c.fill_circle(cx, cy, 2.2, pal.accent.fade(alpha));
+        c.draw_arc_progress(cx, cy, r - 5.5, inp.focus.progress(), 1.8, dot_col.fade(alpha));
+        c.fill_circle(cx, cy, 2.2, dot_col.fade(alpha));
     } else if matches!(
         inp.mode,
         NotchVisualMode::LiveMatchCompact | NotchVisualMode::MatchdayCompact | NotchVisualMode::GoalFlash
@@ -538,7 +545,7 @@ fn draw_compact_idle(
     let h = inp.notch_h;
 
     if inp.focus.running || inp.focus.finished {
-        let dot_col = if inp.focus.finished { pal.amber } else { pal.accent };
+        let dot_col = if inp.focus.finished || inp.focus.is_break() { pal.amber } else { pal.accent };
         let with_eq =
             inp.cfg.tab_media && inp.media.has_session && inp.media.is_playing && w > 128.0;
 
@@ -2722,7 +2729,7 @@ fn draw_tab_shelf(
 }
 
 // =============================================================================
-// TAB 3: FOCUS STUDIO (Proportional Ring + Today/Yesterday + 7-Day Bars)
+// TAB 3: FOCUS STUDIO (Interactive Chronograph Wheel + Focus/Break + 7-Day Insights)
 // =============================================================================
 fn draw_tab_focus(
     c: &DrawCanvas<'_>,
@@ -2736,10 +2743,19 @@ fn draw_tab_focus(
     let pal = inp.pal;
     let cr = m.cr;
     let pad = (10.0 * m.s).round();
-    let left_w = body.w * 0.45 - m.gap * 0.5;
+    let left_w = (body.w * 0.46 - m.gap * 0.5).round();
     let right_x = body.x + left_w + m.gap;
     let right_w = body.w - left_w - m.gap;
 
+    let is_break = inp.focus.is_break();
+    let wheel_col = if inp.focus.finished || is_break {
+        pal.amber
+    } else {
+        pal.accent
+    };
+    let can_dial = !inp.focus.running && !inp.focus.has_elapsed() && !inp.focus.finished;
+
+    // LEFT CARD: Chronograph Wheel & Controls
     c.fill_rr(body.x, body.y, left_w, body.h, cr, pal.bg_card.with_alpha(pal.bg_card.a * alpha));
     c.stroke_rr(
         body.x,
@@ -2749,164 +2765,673 @@ fn draw_tab_focus(
         cr,
         1.0,
         if inp.focus.running {
-            pal.accent_border.with_alpha(0.55 * alpha)
+            wheel_col.with_alpha(0.50 * alpha)
         } else {
             pal.border_card.with_alpha(pal.border_card.a * alpha)
         },
     );
 
-    let top_ch_h = (20.0 * m.s).round();
-    let tag_r = Rect::new(body.x + pad, body.y + pad - 1.0, (82.0 * m.s).round(), top_ch_h);
-    draw_chip(c, inp, f, tag_r, inp.focus.current_tag(), false, false, alpha, hits, UiAction::FocusCycleTag);
+    // Top row: Category tag selector (left) + Focus/Break mode switch (right)
+    let top_h = (21.0 * m.s).round();
+    let top_y = body.y + pad - 1.0;
+    let mode_w = (58.0 * m.s).round();
+    let mode_r = Rect::new(body.x + left_w - pad - mode_w, top_y, mode_w, top_h);
+    let tag_w = (mode_r.x - (body.x + pad) - 6.0).max(74.0);
+    let tag_r = Rect::new(body.x + pad, top_y, tag_w, top_h);
 
-    let pm_sz = (21.0 * m.s).round();
-    let plus_r = Rect::new(body.x + left_w - pad - pm_sz, body.y + pad - 1.0, pm_sz, top_ch_h);
-    let minus_r = Rect::new(plus_r.x - pm_sz - 4.0, body.y + pad - 1.0, pm_sz, top_ch_h);
-    draw_chip(c, inp, f, minus_r, "−", false, false, alpha, hits, UiAction::FocusAdjust(-5));
-    draw_chip(c, inp, f, plus_r, "+", false, false, alpha, hits, UiAction::FocusAdjust(5));
+    // Custom sleek category pill with colored dot + chevron
+    let tag_hov = !is_break && is_hovered(inp, tag_r);
+    let pill_rad = (cr * 0.65).min(top_h * 0.5);
+    c.fill_rr(
+        tag_r.x,
+        tag_r.y,
+        tag_r.w,
+        tag_r.h,
+        pill_rad,
+        if tag_hov { pal.bg_card_hover } else { pal.bg_pill_inactive }.fade(alpha),
+    );
+    c.stroke_rr(
+        tag_r.x,
+        tag_r.y,
+        tag_r.w,
+        tag_r.h,
+        pill_rad,
+        1.0,
+        if tag_hov {
+            pal.accent_border.with_alpha(0.48 * alpha)
+        } else {
+            pal.border_card.with_alpha(pal.border_card.a * alpha)
+        },
+    );
+    c.fill_circle(
+        tag_r.x + 9.0 * m.s,
+        tag_r.y + tag_r.h * 0.5,
+        2.6 * m.s,
+        wheel_col.fade(alpha),
+    );
+    let tag_label = if is_break {
+        "Short Break"
+    } else {
+        inp.focus.current_tag()
+    };
+    c.draw_text(
+        tag_label,
+        &f.ui_11,
+        tag_r.x + 15.5 * m.s,
+        tag_r.y,
+        tag_r.w - (if is_break { 20.0 } else { 28.0 }) * m.s,
+        tag_r.h,
+        if tag_hov { pal.text_primary } else { pal.text_secondary }.fade(alpha),
+        align_left(),
+        f.ellipsis_ui_11.as_ref(),
+    );
+    if !is_break {
+        // Subtle right chevron hinting click-to-cycle
+        let chx = tag_r.x + tag_r.w - 9.0 * m.s;
+        let chy = tag_r.y + tag_r.h * 0.5;
+        let chs = 2.6 * m.s;
+        let ch_col = if tag_hov { pal.text_primary } else { pal.text_muted }.fade(alpha);
+        c.draw_line(chx - chs * 0.5, chy - chs, chx + chs * 0.5, chy, 1.2 * m.s, ch_col);
+        c.draw_line(chx + chs * 0.5, chy, chx - chs * 0.5, chy + chs, 1.2 * m.s, ch_col);
+        hits.push(HitTarget {
+            rect: tag_r,
+            action: UiAction::FocusCycleTag,
+        });
+    }
 
+    // Focus / Break mode switch pill
+    let mode_lbl = if is_break { "Focus" } else { "Break" };
+    draw_chip(
+        c,
+        inp,
+        f,
+        mode_r,
+        mode_lbl,
+        is_break,
+        false,
+        alpha,
+        hits,
+        UiAction::FocusToggleMode,
+    );
+
+    // Bottom rows geometry
+    let act_h = (25.0 * m.s).round();
     let preset_h = (20.0 * m.s).round();
-    let act_h = (24.0 * m.s).round();
     let by = body.y + body.h - pad - act_h;
     let py = by - preset_h - (5.0 * m.s).round();
 
-    let ring_space_top = body.y + pad + top_ch_h + 4.0;
-    let ring_space_h = (py - ring_space_top - 4.0).max(60.0);
-    let ring_r = (ring_space_h * 0.45).min((left_w - pad * 2.0) * 0.42).clamp(32.0, 62.0);
-    let cx = body.x + left_w * 0.5;
-    let cy = ring_space_top + ring_space_h * 0.5;
+    // Precision Chronograph Wheel geometry
+    let ring_space_top = top_y + top_h + (4.0 * m.s).round();
+    let ring_space_h = (py - ring_space_top - (4.0 * m.s).round()).max(66.0);
+    let step_btn_sz = (20.0 * m.s).round();
+    let max_r_by_h = ring_space_h * 0.425;
+    let max_r_by_w = (left_w - pad * 2.0 - step_btn_sz * 2.0 - 22.0 * m.s) * 0.5;
+    let ring_r = max_r_by_h.min(max_r_by_w).clamp(30.0, 58.0);
+    let cx = (body.x + left_w * 0.5).round();
+    let cy = (ring_space_top + ring_space_h * 0.5).round();
 
-    c.stroke_circle(cx, cy, ring_r, 4.0 * m.s, pal.track_bg.fade(alpha));
-    let prog_col = if inp.focus.finished { pal.amber } else { pal.accent };
-    c.draw_arc_progress(cx, cy, ring_r, inp.focus.progress(), 4.5 * m.s, prog_col.fade(alpha));
+    let wheel_hit = Rect::new(
+        cx - ring_r - 8.0 * m.s,
+        cy - ring_r - 8.0 * m.s,
+        (ring_r + 8.0 * m.s) * 2.0,
+        (ring_r + 8.0 * m.s) * 2.0,
+    );
+    let wheel_hov = can_dial && (is_hovered(inp, wheel_hit) || inp.dragging_focus_wheel);
+    let frac = inp.focus.wheel_fraction();
+
+    // 1. Subtle 24-tick radial chronograph bezel
+    let tick_count = 24usize;
+    for i in 0..tick_count {
+        let tf = i as f32 / tick_count as f32;
+        let ang = -std::f32::consts::FRAC_PI_2 + tf * std::f32::consts::TAU;
+        let is_cardinal = i % 6 == 0;
+        let r0 = ring_r + 3.8 * m.s;
+        let r1 = ring_r + (if is_cardinal { 7.0 } else { 5.4 }) * m.s;
+        let lit = tf <= frac + 0.005;
+        let tcol = if lit {
+            wheel_col.with_alpha((if is_cardinal { 0.72 } else { 0.42 }) * alpha)
+        } else {
+            pal.text_muted.with_alpha((if is_cardinal { 0.34 } else { 0.18 }) * alpha)
+        };
+        c.draw_line(
+            cx + r0 * ang.cos(),
+            cy + r0 * ang.sin(),
+            cx + r1 * ang.cos(),
+            cy + r1 * ang.sin(),
+            (if is_cardinal { 1.35 } else { 0.95 }) * m.s,
+            tcol,
+        );
+    }
+
+    // 2. Recessed inner watch-face disc + hairline inner ring
+    c.fill_circle(
+        cx,
+        cy,
+        (ring_r - 2.2 * m.s).max(16.0),
+        pal.bg_shell.with_alpha(0.72 * alpha),
+    );
+    c.stroke_circle(
+        cx,
+        cy,
+        (ring_r - 5.4 * m.s).max(14.0),
+        0.85,
+        pal.border_card.with_alpha(0.42 * alpha),
+    );
+
+    // 3. Base track + soft ambient glow halo + razor-sharp 96-segment active arc
+    let track_w = (4.4 * m.s).clamp(3.6, 5.6);
+    c.stroke_circle(cx, cy, ring_r, track_w, pal.track_bg.fade(alpha));
+    let halo_alpha = if inp.focus.running || wheel_hov { 0.22 } else { 0.13 };
+    c.draw_arc_progress(
+        cx,
+        cy,
+        ring_r,
+        frac,
+        track_w * 2.15,
+        wheel_col.with_alpha(halo_alpha * alpha),
+    );
+    c.draw_arc_progress(
+        cx,
+        cy,
+        ring_r,
+        frac,
+        track_w,
+        wheel_col.fade(alpha),
+    );
+
+    // 4. Glowing specular orb at arc head (enlarges smoothly on hover/drag!)
+    if frac > 0.01 {
+        let tip_ang = -std::f32::consts::FRAC_PI_2 + frac * std::f32::consts::TAU;
+        let tx = cx + ring_r * tip_ang.cos();
+        let ty = cy + ring_r * tip_ang.sin();
+        let orb_r = if inp.dragging_focus_wheel {
+            5.0 * m.s
+        } else if wheel_hov {
+            4.3 * m.s
+        } else {
+            3.4 * m.s
+        };
+        c.fill_circle(tx, ty, orb_r + 2.6 * m.s, wheel_col.with_alpha(0.28 * alpha));
+        c.fill_circle(tx, ty, orb_r, wheel_col.fade(alpha));
+        c.fill_circle(
+            tx,
+            ty,
+            (orb_r * 0.44).max(1.4),
+            Rgba::hex(0xFFFFFF, 0.92 * alpha),
+        );
+    }
+
+    // 5. Refined Center Typography (auto-sized for MM:SS vs H:MM:SS + crisp status sub-label)
+    let time_str = inp.focus.formatted();
+    let time_fmt = if time_str.len() > 5 {
+        &f.ui_14_bold
+    } else {
+        &f.mono_22_bold
+    };
+    let inner_w = (ring_r * 1.72).max(48.0);
     c.draw_text(
-        &inp.focus.formatted(),
-        &f.mono_22_bold,
-        cx - ring_r,
-        cy - 15.0 * m.s,
-        ring_r * 2.0,
-        30.0 * m.s,
+        &time_str,
+        time_fmt,
+        cx - inner_w * 0.5,
+        cy - 15.5 * m.s,
+        inner_w,
+        24.0 * m.s,
         pal.text_primary.fade(alpha),
         align_center(),
         None,
     );
 
-    let presets = [25u32, 40, 50, 90];
+    let (status_txt, status_col) = if inp.focus.finished {
+        ("COMPLETE".to_string(), pal.amber)
+    } else if inp.focus.running {
+        (
+            if is_break { "BREAK" } else { "FOCUSING" }.to_string(),
+            wheel_col,
+        )
+    } else if inp.focus.has_elapsed() {
+        ("PAUSED".to_string(), pal.text_secondary)
+    } else if inp.dragging_focus_wheel || wheel_hov {
+        ("DRAG DIAL".to_string(), wheel_col)
+    } else {
+        (format!("{} MIN", inp.focus.duration_mins()), pal.text_muted)
+    };
+    c.draw_text(
+        &status_txt,
+        &f.ui_10,
+        cx - inner_w * 0.5,
+        cy + 7.5 * m.s,
+        inner_w,
+        14.0 * m.s,
+        status_col.fade(alpha),
+        align_center(),
+        None,
+    );
+
+    if can_dial {
+        // Symmetrical flanking circular − / + stepper buttons (pushed before wheel_hit so they always win clicks)
+        let minus_r = Rect::new(body.x + pad, cy - step_btn_sz * 0.5, step_btn_sz, step_btn_sz);
+        let plus_r = Rect::new(
+            body.x + left_w - pad - step_btn_sz,
+            cy - step_btn_sz * 0.5,
+            step_btn_sz,
+            step_btn_sz,
+        );
+        for (btn_r, sym, delta) in [(minus_r, "−", -1i32), (plus_r, "+", 1i32)] {
+            let bhov = is_hovered(inp, btn_r);
+            let br = btn_r.h * 0.5;
+            c.fill_rr(
+                btn_r.x,
+                btn_r.y,
+                btn_r.w,
+                btn_r.h,
+                br,
+                if bhov { pal.bg_card_hover } else { pal.bg_pill_inactive }.fade(alpha),
+            );
+            c.stroke_rr(
+                btn_r.x,
+                btn_r.y,
+                btn_r.w,
+                btn_r.h,
+                br,
+                1.0,
+                if bhov {
+                    pal.accent_border.with_alpha(0.50 * alpha)
+                } else {
+                    pal.border_card.with_alpha(pal.border_card.a * alpha)
+                },
+            );
+            c.draw_text(
+                sym,
+                &f.ui_12,
+                btn_r.x,
+                btn_r.y - 0.5,
+                btn_r.w,
+                btn_r.h,
+                if bhov { pal.text_primary } else { pal.text_secondary }.fade(alpha),
+                align_center(),
+                None,
+            );
+            hits.push(HitTarget {
+                rect: btn_r,
+                action: UiAction::FocusAdjust(delta),
+            });
+        }
+
+        hits.push(HitTarget {
+            rect: wheel_hit,
+            action: UiAction::FocusWheelDrag,
+        });
+    }
+
+    // Presets Row (Focus: 25/45/60/90m | Break: 5/10/15/20m)
+    let presets = inp.focus.presets();
     let pw = (left_w - pad * 2.0 - 12.0) / 4.0;
     for (i, &mins) in presets.iter().enumerate() {
         let r = Rect::new(body.x + pad + i as f32 * (pw + 4.0), py, pw, preset_h);
-        let active = !inp.focus.running && inp.focus.duration_secs == mins * 60;
-        draw_chip(c, inp, f, r, &format!("{}m", mins), active, true, alpha, hits, UiAction::FocusPreset(mins));
+        let active = !inp.focus.running && !inp.focus.has_elapsed() && inp.focus.duration_secs == mins * 60;
+        draw_chip(
+            c,
+            inp,
+            f,
+            r,
+            &format!("{}m", mins),
+            active,
+            true,
+            alpha,
+            hits,
+            UiAction::FocusPreset(mins),
+        );
     }
 
-    let start_w = (left_w - pad * 2.0) * 0.48;
-    let start_r = Rect::new(body.x + pad, by, start_w, act_h);
-    let start_lbl = if inp.focus.running {
-        "Pause"
-    } else if inp.focus.finished {
-        "Again"
+    // Contextual Bottom Action Row
+    let row_w = left_w - pad * 2.0;
+    if inp.focus.finished {
+        let pri_w = (row_w - 5.0) * 0.58;
+        let sec_w = row_w - 5.0 - pri_w;
+        let pri_r = Rect::new(body.x + pad, by, pri_w, act_h);
+        let sec_r = Rect::new(pri_r.x + pri_w + 5.0, by, sec_w, act_h);
+        if is_break {
+            draw_chip(c, inp, f, pri_r, "Start Focus", true, true, alpha, hits, UiAction::FocusStartFresh);
+            draw_chip(c, inp, f, sec_r, "Reset", false, false, alpha, hits, UiAction::FocusReset);
+        } else {
+            draw_chip(c, inp, f, pri_r, "5m Break", true, true, alpha, hits, UiAction::FocusStartBreak);
+            draw_chip(c, inp, f, sec_r, "Restart", false, false, alpha, hits, UiAction::FocusToggle);
+        }
+    } else if !inp.focus.running && !inp.focus.has_elapsed() {
+        let start_r = Rect::new(body.x + pad, by, row_w, act_h);
+        let lbl = if is_break { "Start Break" } else { "Start Focus" };
+        draw_chip(c, inp, f, start_r, lbl, true, true, alpha, hits, UiAction::FocusToggle);
+    } else if is_break {
+        let pri_w = (row_w - 5.0) * 0.56;
+        let sec_w = row_w - 5.0 - pri_w;
+        let pri_r = Rect::new(body.x + pad, by, pri_w, act_h);
+        let rst_r = Rect::new(pri_r.x + pri_w + 5.0, by, sec_w, act_h);
+        let lbl = if inp.focus.running { "Pause" } else { "Resume" };
+        draw_chip(c, inp, f, pri_r, lbl, true, true, alpha, hits, UiAction::FocusToggle);
+        draw_chip(c, inp, f, rst_r, "Reset", false, false, alpha, hits, UiAction::FocusReset);
     } else {
-        "Start"
-    };
-    draw_chip(c, inp, f, start_r, start_lbl, true, true, alpha, hits, UiAction::FocusToggle);
+        let start_w = row_w * 0.46;
+        let rem_w = row_w - start_w - 8.0;
+        let half_rem = rem_w * 0.5;
+        let start_r = Rect::new(body.x + pad, by, start_w, act_h);
+        let log_r = Rect::new(start_r.x + start_w + 4.0, by, half_rem, act_h);
+        let rst_r = Rect::new(log_r.x + half_rem + 4.0, by, half_rem, act_h);
+        let lbl = if inp.focus.running { "Pause" } else { "Resume" };
+        draw_chip(c, inp, f, start_r, lbl, true, true, alpha, hits, UiAction::FocusToggle);
+        draw_chip(
+            c,
+            inp,
+            f,
+            log_r,
+            "Save",
+            false,
+            false,
+            if inp.focus.can_log_early() { alpha } else { alpha * 0.55 },
+            hits,
+            UiAction::FocusLogEarly,
+        );
+        draw_chip(c, inp, f, rst_r, "Reset", false, false, alpha, hits, UiAction::FocusReset);
+    }
 
-    let rem_w = left_w - pad * 2.0 - start_w - 8.0;
-    let half_rem = (rem_w - 4.0) * 0.5;
-    let log_r = Rect::new(start_r.x + start_w + 4.0, by, half_rem, act_h);
-    let rst_r = Rect::new(log_r.x + half_rem + 4.0, by, half_rem, act_h);
-    draw_chip(c, inp, f, log_r, "Log", false, false, alpha, hits, UiAction::FocusLogEarly);
-    draw_chip(c, inp, f, rst_r, "Reset", false, false, alpha, hits, UiAction::FocusReset);
-
-    // RIGHT CARD: Proportional Today / Yesterday + 7-Day Bar Chart
+    // =========================================================================
+    // RIGHT CARD: Focus Activity Summary + Interactive 7-Day Activity Chart
+    // =========================================================================
     c.fill_rr(right_x, body.y, right_w, body.h, cr, pal.bg_card.with_alpha(pal.bg_card.a * alpha));
     c.stroke_rr(right_x, body.y, right_w, body.h, cr, 1.0, pal.border_card.with_alpha(pal.border_card.a * alpha));
 
     let today = inp.focus.today_summary();
     let yest = inp.focus.yesterday_summary();
     let streak = inp.focus.streak_days();
+    let days = inp.focus.last_7_days();
+    let week_total: u32 = days.iter().map(|(_, _, mins)| *mins).sum();
 
     let hdr_h = (16.0 * m.s).round();
-    c.draw_text("FOCUS LOG", &f.mono_10, right_x + pad, body.y + pad - 1.0, 100.0 * m.s, hdr_h, pal.text_muted.fade(alpha), align_left(), None);
-    let st_txt = if streak > 0 { format!("{}d streak", streak) } else { "Saved locally".to_string() };
     c.draw_text(
-        &st_txt,
-        &f.mono_10,
-        right_x + right_w - pad - 100.0 * m.s,
+        "FOCUS ACTIVITY",
+        &f.ui_10,
+        right_x + pad,
         body.y + pad - 1.0,
-        100.0 * m.s,
+        120.0 * m.s,
         hdr_h,
-        if streak > 0 { pal.accent } else { pal.text_muted }.fade(alpha),
+        pal.text_muted.fade(alpha),
+        align_left(),
+        None,
+    );
+
+    if streak > 0 {
+        let st_txt = format!("{}d streak", streak);
+        let st_w = c.measure_text_width(&st_txt, &f.mono_10);
+        let badge_x = right_x + right_w - pad - st_w;
+        c.fill_circle(
+            badge_x - 7.0 * m.s,
+            body.y + pad - 1.0 + hdr_h * 0.5,
+            2.6 * m.s,
+            pal.accent.fade(alpha),
+        );
+        c.draw_text(
+            &st_txt,
+            &f.mono_10,
+            badge_x - 2.0,
+            body.y + pad - 1.0,
+            st_w + 4.0,
+            hdr_h,
+            pal.accent.fade(alpha),
+            align_right(),
+            None,
+        );
+    } else {
+        let st_txt = if week_total > 0 {
+            format!("7d · {}", FocusEngine::format_minutes_human(week_total))
+        } else {
+            "Saved locally".to_string()
+        };
+        c.draw_text(
+            &st_txt,
+            &f.mono_10,
+            right_x + right_w - pad - 110.0 * m.s,
+            body.y + pad - 1.0,
+            110.0 * m.s,
+            hdr_h,
+            pal.text_muted.fade(alpha),
+            align_right(),
+            None,
+        );
+    }
+
+    let inner_y = body.y + pad + hdr_h + (5.0 * m.s).round();
+    let inner_h = (body.y + body.h - inner_y - pad).max(96.0);
+    let box_gap = (6.0 * m.s).round();
+    let box_h = (inner_h * 0.275).clamp(36.0, 54.0);
+    let sub_r = (cr * 0.65).max(5.0);
+    let card_pad = (9.0 * m.s).round();
+
+    // TODAY CARD
+    let today_box = Rect::new(right_x + pad, inner_y, right_w - pad * 2.0, box_h);
+    c.fill_rr(today_box.x, today_box.y, today_box.w, today_box.h, sub_r, pal.bg_pill_inactive.fade(alpha));
+    c.stroke_rr(
+        today_box.x,
+        today_box.y,
+        today_box.w,
+        today_box.h,
+        sub_r,
+        1.0,
+        if today.total_mins > 0 {
+            pal.accent_border.with_alpha(0.32 * alpha)
+        } else {
+            pal.border_card.with_alpha(0.55 * alpha)
+        },
+    );
+    if today.total_mins > 0 {
+        c.fill_rr(
+            today_box.x + 1.5,
+            today_box.y + 6.0 * m.s,
+            2.5 * m.s,
+            (today_box.h - 12.0 * m.s).max(10.0),
+            1.25,
+            pal.accent.fade(alpha),
+        );
+    }
+    let today_val = FocusEngine::format_minutes_human(today.total_mins);
+    c.draw_text(
+        "TODAY",
+        &f.ui_10,
+        today_box.x + card_pad,
+        today_box.y + box_h * 0.11,
+        80.0 * m.s,
+        box_h * 0.34,
+        pal.accent.fade(alpha),
+        align_left(),
+        None,
+    );
+    c.draw_text(
+        &today_val,
+        &f.mono_11_semi,
+        today_box.x + today_box.w - card_pad - 72.0 * m.s,
+        today_box.y + box_h * 0.09,
+        72.0 * m.s,
+        box_h * 0.38,
+        if today.total_mins > 0 { pal.text_primary } else { pal.text_muted }.fade(alpha),
+        align_right(),
+        None,
+    );
+    c.draw_text(
+        &FocusEngine::format_day_detail(&today, true),
+        &f.ui_11_reg,
+        today_box.x + card_pad,
+        today_box.y + box_h * 0.46,
+        today_box.w - card_pad * 2.0,
+        box_h * 0.46,
+        if today.sessions.is_empty() { pal.text_muted } else { pal.text_secondary }.fade(alpha),
+        align_left(),
+        f.ellipsis_ui_11.as_ref(),
+    );
+
+    // YESTERDAY CARD
+    let yest_box = Rect::new(right_x + pad, today_box.y + box_h + box_gap, right_w - pad * 2.0, box_h);
+    c.fill_rr(yest_box.x, yest_box.y, yest_box.w, yest_box.h, sub_r, pal.bg_pill_inactive.fade(alpha));
+    c.stroke_rr(
+        yest_box.x,
+        yest_box.y,
+        yest_box.w,
+        yest_box.h,
+        sub_r,
+        1.0,
+        pal.border_card.with_alpha(0.55 * alpha),
+    );
+    let yest_val = if yest.total_mins > 0 {
+        FocusEngine::format_minutes_human(yest.total_mins)
+    } else {
+        "—".to_string()
+    };
+    c.draw_text(
+        "YESTERDAY",
+        &f.ui_10,
+        yest_box.x + card_pad,
+        yest_box.y + box_h * 0.11,
+        96.0 * m.s,
+        box_h * 0.34,
+        pal.text_secondary.fade(alpha),
+        align_left(),
+        None,
+    );
+    c.draw_text(
+        &yest_val,
+        &f.mono_11_semi,
+        yest_box.x + yest_box.w - card_pad - 72.0 * m.s,
+        yest_box.y + box_h * 0.09,
+        72.0 * m.s,
+        box_h * 0.38,
+        if yest.total_mins > 0 { pal.text_primary } else { pal.text_muted }.fade(alpha),
+        align_right(),
+        None,
+    );
+    c.draw_text(
+        &FocusEngine::format_day_detail(&yest, false),
+        &f.ui_11_reg,
+        yest_box.x + card_pad,
+        yest_box.y + box_h * 0.46,
+        yest_box.w - card_pad * 2.0,
+        box_h * 0.46,
+        if yest.sessions.is_empty() { pal.text_muted } else { pal.text_secondary }.fade(alpha),
+        align_left(),
+        f.ellipsis_ui_11.as_ref(),
+    );
+
+    // 7-DAY BAR CHART WITH LIVE HOVER READOUT
+    let chart_hdr_y = yest_box.y + box_h + box_gap + 1.0;
+    let chart_hdr_h = (13.0 * m.s).round();
+    let bars_y = chart_hdr_y + chart_hdr_h + 3.0;
+    let bars_total_h = (body.y + body.h - bars_y - pad + 2.0).max(28.0);
+    let lbl_h = (14.0 * m.s).round();
+    let bar_max_h = (bars_total_h - lbl_h - 2.0).max(12.0);
+    let max_m = days.iter().map(|(_, _, mins)| *mins).max().unwrap_or(45).max(45) as f32;
+    let col_w = (right_w - pad * 2.0) / 7.0;
+
+    // Detect hovered bar first so micro-header displays exact hovered day stats
+    let mut hovered_day: Option<usize> = None;
+    for i in 0..7 {
+        let bx = right_x + pad + i as f32 * col_w;
+        let col_r = Rect::new(bx, bars_y, col_w, bars_total_h);
+        if is_hovered(inp, col_r) {
+            hovered_day = Some(i);
+        }
+    }
+
+    c.draw_text(
+        "LAST 7 DAYS",
+        &f.ui_10,
+        right_x + pad,
+        chart_hdr_y,
+        96.0 * m.s,
+        chart_hdr_h,
+        pal.text_muted.fade(alpha),
+        align_left(),
+        None,
+    );
+    let (chart_stat, chart_stat_col) = if let Some(hi) = hovered_day {
+        let (_, ref short_day, mins) = days[hi];
+        let day_lbl = if hi == 6 { "Today" } else { short_day.as_str() };
+        (
+            format!("{} · {}", day_lbl, FocusEngine::format_minutes_human(mins)),
+            pal.accent,
+        )
+    } else {
+        (
+            format!("{} total", FocusEngine::format_minutes_human(week_total)),
+            pal.text_muted,
+        )
+    };
+    c.draw_text(
+        &chart_stat,
+        &f.mono_10,
+        right_x + right_w - pad - 115.0 * m.s,
+        chart_hdr_y,
+        115.0 * m.s,
+        chart_hdr_h,
+        chart_stat_col.fade(alpha),
         align_right(),
         None,
     );
 
-    let inner_y = body.y + pad + hdr_h + (5.0 * m.s).round();
-    let inner_h = (body.y + body.h - inner_y - pad).max(90.0);
-    let box_gap = (6.0 * m.s).round();
-    let box_h = (inner_h * 0.28).clamp(36.0, 56.0);
-    let sub_r = (cr * 0.65).max(4.0);
-
-    let today_box = Rect::new(right_x + pad, inner_y, right_w - pad * 2.0, box_h);
-    c.fill_rr(today_box.x, today_box.y, today_box.w, today_box.h, sub_r, pal.bg_pill_inactive.fade(alpha));
-    c.draw_text("TODAY", &f.mono_10, today_box.x + pad, today_box.y + box_h * 0.12, 90.0, box_h * 0.34, pal.accent.fade(alpha), align_left(), None);
-    c.draw_text(
-        &FocusEngine::format_day_detail(&today),
-        &f.ui_12,
-        today_box.x + pad,
-        today_box.y + box_h * 0.44,
-        today_box.w - pad * 2.0,
-        box_h * 0.48,
-        pal.text_primary.fade(alpha),
-        align_left(),
-        f.ellipsis_ui_12.as_ref(),
-    );
-
-    let yest_box = Rect::new(right_x + pad, today_box.y + box_h + box_gap, right_w - pad * 2.0, box_h);
-    c.fill_rr(yest_box.x, yest_box.y, yest_box.w, yest_box.h, sub_r, pal.bg_pill_inactive.fade(alpha));
-    c.draw_text("YESTERDAY", &f.mono_10, yest_box.x + pad, yest_box.y + box_h * 0.12, 100.0, box_h * 0.34, pal.text_secondary.fade(alpha), align_left(), None);
-    c.draw_text(
-        &FocusEngine::format_day_detail(&yest),
-        &f.ui_12,
-        yest_box.x + pad,
-        yest_box.y + box_h * 0.44,
-        yest_box.w - pad * 2.0,
-        box_h * 0.48,
-        pal.text_primary.fade(alpha),
-        align_left(),
-        f.ellipsis_ui_12.as_ref(),
-    );
-
-    let chart_y = yest_box.y + box_h + box_gap + 2.0;
-    let chart_h = (body.y + body.h - chart_y - pad + 2.0).max(34.0);
-    let lbl_h = (15.0 * m.s).round();
-    let bar_max_h = (chart_h - lbl_h - 3.0).max(14.0);
-    let days = inp.focus.last_7_days();
-    let max_m = days.iter().map(|(_, mins)| *mins).max().unwrap_or(40).max(40) as f32;
-    let col_w = (right_w - pad * 2.0) / 7.0;
-    for (i, (lbl, mins)) in days.iter().enumerate() {
+    for (i, (lbl, _, mins)) in days.iter().enumerate() {
         let bx = right_x + pad + i as f32 * col_w;
-        let frac = (*mins as f32 / max_m).clamp(0.0, 1.0);
-        let bh = (frac * bar_max_h).max(3.0);
-        let by_bar = chart_y + (bar_max_h - bh);
-        let col = if i == 6 {
-            pal.accent
-        } else if *mins > 0 {
-            pal.accent.with_alpha(0.55)
+        let col_r = Rect::new(bx, bars_y, col_w, bars_total_h);
+        let is_hov = hovered_day == Some(i);
+        let bar_w = (col_w * 0.44).clamp(6.0, 14.0);
+        let bar_x = bx + (col_w - bar_w) * 0.5;
+        let bar_rad = (bar_w * 0.45).min(4.0);
+
+        // Architectural background slot behind every bar
+        c.fill_rr(
+            bar_x,
+            bars_y,
+            bar_w,
+            bar_max_h,
+            bar_rad,
+            pal.track_bg.with_alpha((if is_hov { 0.65 } else { 0.34 }) * alpha),
+        );
+
+        let frac_bar = (*mins as f32 / max_m).clamp(0.0, 1.0);
+        let bh = if *mins > 0 {
+            (frac_bar * bar_max_h).max(4.5)
         } else {
-            pal.track_bg
+            3.0
         };
-        c.fill_rr(bx + col_w * 0.25, by_bar, col_w * 0.50, bh, 3.0, col.fade(alpha));
+        let by_bar = bars_y + (bar_max_h - bh);
+        let col = if is_hov {
+            pal.accent
+        } else if i == 6 {
+            if *mins > 0 { pal.accent } else { pal.accent.with_alpha(0.45) }
+        } else if *mins > 0 {
+            pal.accent.with_alpha(0.58)
+        } else {
+            pal.track_bg.with_alpha(0.65)
+        };
+        c.fill_rr(bar_x, by_bar, bar_w, bh, bar_rad, col.fade(alpha));
+
         c.draw_text(
             lbl,
             &f.mono_10,
             bx,
-            chart_y + bar_max_h + 2.0,
+            bars_y + bar_max_h + 2.0,
             col_w,
             lbl_h,
-            if i == 6 { pal.text_primary } else { pal.text_muted }.fade(alpha),
+            if is_hov {
+                pal.accent
+            } else if i == 6 {
+                pal.text_primary
+            } else {
+                pal.text_muted
+            }
+            .fade(alpha),
             align_center(),
             None,
         );
+
+        hits.push(HitTarget {
+            rect: col_r,
+            action: UiAction::FocusDayBar(i as u8),
+        });
     }
 }
 

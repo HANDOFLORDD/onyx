@@ -17,7 +17,7 @@ mod vault;
 use crate::audio::AudioEngine;
 use crate::compositor::GpuCompositor;
 use crate::config::{IdleStyle, NotchScale, OnyxConfig, QuickAppSlot, TabId, ThemeId};
-use crate::focus::FocusEngine;
+use crate::focus::{FocusEngine, FocusMode};
 use crate::gaming::{detect_foreground_context, trim_working_set};
 use crate::icons::IconBuffer;
 use crate::media::{spawn_media_worker, MediaCmd, MediaSnapshot, SharedMediaPeak};
@@ -237,6 +237,7 @@ struct App {
     dragging_vol: Option<Rect>,
     dragging_app_vol: Option<(String, Rect)>,
     dragging_seek: Option<Rect>,
+    dragging_focus_wheel: Option<(f32, f32)>,
     tab_drag: Option<TabDragState>,
     pending_shelf_drag: Option<(usize, (f32, f32))>,
     last_session_poll: Instant,
@@ -393,6 +394,7 @@ impl App {
             dragging_vol: None,
             dragging_app_vol: None,
             dragging_seek: None,
+            dragging_focus_wheel: None,
             tab_drag: None,
             pending_shelf_drag: None,
             last_session_poll: Instant::now(),
@@ -837,6 +839,7 @@ impl App {
         self.dragging_vol.is_some()
             || self.dragging_app_vol.is_some()
             || self.dragging_seek.is_some()
+            || self.dragging_focus_wheel.is_some()
             || self.tab_drag.map_or(false, |td| td.reordering)
     }
 
@@ -866,6 +869,7 @@ impl App {
         self.dragging_vol = None;
         self.dragging_app_vol = None;
         self.dragging_seek = None;
+        self.dragging_focus_wheel = None;
         self.hover_since = None;
         self.leave_since = None;
         self.set_hover_timer(false);
@@ -1072,14 +1076,17 @@ impl App {
         }
 
         // 7. Focus timer tick
-        let (ticked, finished) = self.focus.tick();
+        let (ticked, finished_mode) = self.focus.tick();
         if ticked {
             self.dirty = true;
         }
-        if finished {
+        if let Some(fmode) = finished_mode {
             self.switch_tab(TabId::Focus);
             self.set_expanded(true);
-            self.show_toast("Focus session complete & saved!");
+            match fmode {
+                FocusMode::Focus => self.show_toast("Focus session complete & saved!"),
+                FocusMode::Break => self.show_toast("Break complete — ready to focus!"),
+            }
         }
 
         // 8. Clock boundary check (seconds or minutes)
@@ -1130,6 +1137,7 @@ impl App {
             && self.dragging_vol.is_none()
             && self.dragging_app_vol.is_none()
             && self.dragging_seek.is_none()
+            && self.dragging_focus_wheel.is_none()
             && self.tab_drag.is_none()
             && !self.shelf.is_drag_hovering()
         {
@@ -1193,6 +1201,7 @@ impl App {
                     && self.dragging_vol.is_none()
                     && self.dragging_app_vol.is_none()
                     && self.dragging_seek.is_none()
+                    && self.dragging_focus_wheel.is_none()
                     && self.tab_drag.is_none()
                 {
                     self.set_expanded(false);
@@ -1335,6 +1344,7 @@ impl App {
             dragging_tab: self.tab_drag.and_then(|td| if td.reordering { Some((td.tab, td.cursor_x)) } else { None }),
             dragging_vol_active: self.dragging_vol.is_some(),
             dragging_seek_active: self.dragging_seek.is_some(),
+            dragging_focus_wheel: self.dragging_focus_wheel.is_some(),
             dragging_app_vol_key: self.dragging_app_vol.as_ref().map(|(k, _)| k.as_str()),
             cfg: &self.cfg,
             pal: &self.pal,
@@ -1566,6 +1576,19 @@ impl App {
                 self.focus.cycle_tag();
                 self.dirty = true;
             }
+            UiAction::FocusToggleMode => {
+                self.focus.toggle_mode();
+                self.dirty = true;
+            }
+            UiAction::FocusStartBreak => {
+                self.focus.start_quick_break(5);
+                self.dirty = true;
+            }
+            UiAction::FocusStartFresh => {
+                self.focus.start_fresh_focus();
+                self.dirty = true;
+            }
+            UiAction::FocusWheelDrag | UiAction::FocusDayBar(_) => {}
             UiAction::FocusToggle => {
                 self.focus.toggle();
                 self.dirty = true;
@@ -1578,7 +1601,7 @@ impl App {
                 if let Some(m) = self.focus.log_early_and_reset() {
                     self.show_toast(format!("Logged {}m {} session!", m, self.focus.current_tag()));
                 } else {
-                    self.show_toast("Need at least 1 min elapsed to log");
+                    self.show_toast("Need at least 1 min elapsed to save");
                 }
             }
             UiAction::SportOpenPicker => {
@@ -2088,6 +2111,7 @@ unsafe extern "system" fn wnd_proc(
                 }
             }
             app.dragging_seek = None;
+            app.dragging_focus_wheel = None;
             if let Some(td) = app.tab_drag.take() {
                 if td.moved {
                     app.cfg.save();
@@ -2194,6 +2218,17 @@ unsafe extern "system" fn wnd_proc(
                 app.dirty = true;
                 return LRESULT(0);
             }
+            // 2b. Active Focus Chronograph Wheel Drag (360Hz tactile radial dial!)
+            if let Some((cx, cy)) = app.dragging_focus_wheel {
+                let mut ang = (py - cy).atan2(px - cx) + std::f32::consts::FRAC_PI_2;
+                if ang < 0.0 {
+                    ang += std::f32::consts::TAU;
+                }
+                let frac = (ang / std::f32::consts::TAU).clamp(0.0, 1.0);
+                app.focus.set_from_wheel_fraction(frac);
+                app.dirty = true;
+                return LRESULT(0);
+            }
             // 3. Native Windows OLE Drag-Out from Shelf
             if let Some((idx, (sx, sy))) = app.pending_shelf_drag {
                 if (px - sx).hypot(py - sy) >= 6.0 {
@@ -2261,6 +2296,7 @@ unsafe extern "system" fn wnd_proc(
                 && app.dragging_vol.is_none()
                 && app.dragging_app_vol.is_none()
                 && app.dragging_seek.is_none()
+                && app.dragging_focus_wheel.is_none()
                 && app.tab_drag.is_none()
             {
                 app.leave_since = Some(Instant::now());
@@ -2302,6 +2338,19 @@ unsafe extern "system" fn wnd_proc(
                             SetCapture(hwnd);
                         }
                     }
+                    UiAction::FocusWheelDrag => {
+                        let cx = hit.rect.x + hit.rect.w * 0.5;
+                        let cy = hit.rect.y + hit.rect.h * 0.5;
+                        app.dragging_focus_wheel = Some((cx, cy));
+                        let mut ang = (py - cy).atan2(px - cx) + std::f32::consts::FRAC_PI_2;
+                        if ang < 0.0 {
+                            ang += std::f32::consts::TAU;
+                        }
+                        let frac = (ang / std::f32::consts::TAU).clamp(0.0, 1.0);
+                        app.focus.set_from_wheel_fraction(frac);
+                        SetCapture(hwnd);
+                        app.dirty = true;
+                    }
                     UiAction::ShelfItemDrag(idx) => {
                         app.pending_shelf_drag = Some((idx, (px, py)));
                     }
@@ -2330,6 +2379,10 @@ unsafe extern "system" fn wnd_proc(
                 } else if td.reordering {
                     app.dirty = true;
                 }
+            }
+            if app.dragging_focus_wheel.take().is_some() {
+                let _ = ReleaseCapture();
+                app.dirty = true;
             }
             if let Some(sr) = app.dragging_seek.take() {
                 let frac = ((px - sr.x) / sr.w.max(1.0)).clamp(0.0, 1.0);
@@ -2393,9 +2446,11 @@ unsafe extern "system" fn wnd_proc(
                 let cur_id = if app.tab_drag.map_or(false, |td| td.reordering) {
                     IDC_SIZEWE
                 } else {
-                    let over_interactive = app
-                        .hover_pos
-                        .map_or(false, |(hx, hy)| app.hits.iter().any(|h| h.rect.contains(hx, hy)));
+                    let over_interactive = app.hover_pos.map_or(false, |(hx, hy)| {
+                        app.hits
+                            .iter()
+                            .any(|h| !matches!(h.action, UiAction::FocusDayBar(_)) && h.rect.contains(hx, hy))
+                    });
                     if over_interactive { IDC_HAND } else { IDC_ARROW }
                 };
                 if let Ok(hc) = LoadCursorW(None, cur_id) {
@@ -2439,7 +2494,7 @@ unsafe extern "system" fn wnd_proc(
                 }
                 app.dirty = true;
             } else if app.expanded && app.active_tab == TabId::Focus && !app.focus.running {
-                app.focus.adjust_minutes(if delta > 0.0 { 5 } else { -5 });
+                app.focus.adjust_minutes(if delta > 0.0 { 1 } else { -1 });
                 app.dirty = true;
             } else if app.expanded && app.active_tab == TabId::Clipboard && app.vault.clips.len() > 4 {
                 if delta < 0.0 {
