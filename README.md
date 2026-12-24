@@ -14,7 +14,9 @@
 [![Built with Rust](https://img.shields.io/badge/Pure%20Rust-Direct2D%20360Hz-f97316?style=for-the-badge&logo=rust&logoColor=white)](#building-from-source)
 [![License: GPL-3.0](https://img.shields.io/badge/License-GPL--3.0-10b981?style=for-the-badge)](LICENSE)
 
-[Download Latest Release (v4.3.1)](https://github.com/HANDOFLORDD/onyx/releases/latest) · [Features](#everything-inside-the-notch) · [Comparison](#onyx-vs-electron-notch-apps) · [FAQ](#faq) · [Build from Source](#building-from-source)
+[![Listed on Rustyard](https://rustyard.store/badge.svg)](https://rustyard.store/apps/onyx/)
+
+[Download Latest Release (v4.3.2)](https://github.com/HANDOFLORDD/onyx/releases/latest) · [Rustyard Store](https://rustyard.store/apps/onyx/) · [Features](#everything-inside-the-notch) · [Comparison](#onyx-vs-electron-notch-apps) · [FAQ](#faq) · [Build from Source](#building-from-source)
 
 <br />
 
@@ -44,11 +46,12 @@ Hover the top center of your screen (or press `Alt + Space`) to smoothly expand 
 
 Grab the latest Windows 10/11 (x64) build from [**GitHub Releases**](https://github.com/HANDOFLORDD/onyx/releases/latest):
 
-1. **Windows Installer (Recommended):** Download **`OnyxSetup-v4.3.1-x64.exe`** → Next → Install.
+1. **Windows Installer (Recommended):** Download **`OnyxSetup-v4.3.2-x64.exe`** → Next → Install.
    - Clean per-user install into `%LOCALAPPDATA%\Programs\Onyx` (**no admin rights required**).
    - Optional *"Start Onyx automatically when Windows starts"* checkbox built in.
-2. **Portable ZIP:** Download **`Onyx-v4.3.1-win64-portable.zip`** → extract anywhere → double-click **`onyx.exe`**.
-3. **Scoop (CLI):**
+2. **Rustyard Store:** Install directly from [**Rustyard**](https://rustyard.store/apps/onyx/) (verified GitHub Actions provenance + VirusTotal scanned).
+3. **Portable ZIP:** Download **`Onyx-v4.3.2-win64-portable.zip`** → extract anywhere → double-click **`onyx.exe`**.
+4. **Scoop (CLI):**
    ```powershell
    scoop bucket add handoflordd https://github.com/HANDOFLORDD/scoop-bucket
    scoop install handoflordd/onyx
