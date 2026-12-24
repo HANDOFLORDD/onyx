@@ -2,6 +2,10 @@
 
 All notable changes to **Onyx** are documented here.
 
+## [4.3.1] — 2026-12-24
+
+- **Verified GitHub Actions Releases:** Automated Windows x64 builds, Inno Setup packaging, `SHA256SUMS.txt`, and GitHub Build Provenance Attestation (`actions/attest-build-provenance`) directly from source.
+
 ## [4.3.0] — 2026-12-24
 
 ### Focus Studio Overhaul

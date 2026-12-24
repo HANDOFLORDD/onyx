@@ -8,12 +8,13 @@
 **Think NotchNook + Boring Notch + EarTrumpet + Dropover — rebuilt from scratch in a 1.3 MB pure-Rust binary**
 
 [![Release](https://img.shields.io/github/v/release/HANDOFLORDD/onyx?color=10b981&label=Download&style=for-the-badge)](https://github.com/HANDOFLORDD/onyx/releases/latest)
+[![Build](https://img.shields.io/github/actions/workflow/status/HANDOFLORDD/onyx/ci.yml?branch=main&label=CI&style=for-the-badge)](https://github.com/HANDOFLORDD/onyx/actions)
 [![Downloads](https://img.shields.io/github/downloads/HANDOFLORDD/onyx/total?color=0ea5e9&label=Downloads&style=for-the-badge)](https://github.com/HANDOFLORDD/onyx/releases)
 [![Binary Size](https://img.shields.io/badge/Binary%20Size-1.3%20MB-06b6d4?style=for-the-badge)](#onyx-vs-electron-notch-apps)
 [![Built with Rust](https://img.shields.io/badge/Pure%20Rust-Direct2D%20360Hz-f97316?style=for-the-badge&logo=rust&logoColor=white)](#building-from-source)
 [![License: GPL-3.0](https://img.shields.io/badge/License-GPL--3.0-10b981?style=for-the-badge)](LICENSE)
 
-[Download Latest Release (v4.3.0)](https://github.com/HANDOFLORDD/onyx/releases/latest) · [Features](#everything-inside-the-notch) · [Comparison](#onyx-vs-electron-notch-apps) · [FAQ](#faq) · [Build from Source](#building-from-source)
+[Download Latest Release (v4.3.1)](https://github.com/HANDOFLORDD/onyx/releases/latest) · [Features](#everything-inside-the-notch) · [Comparison](#onyx-vs-electron-notch-apps) · [FAQ](#faq) · [Build from Source](#building-from-source)
 
 <br />
 
@@ -43,10 +44,10 @@ Hover the top center of your screen (or press `Alt + Space`) to smoothly expand 
 
 Grab the latest Windows 10/11 (x64) build from [**GitHub Releases**](https://github.com/HANDOFLORDD/onyx/releases/latest):
 
-1. **Windows Installer (Recommended):** Download **`OnyxSetup-v4.3.0-x64.exe`** → Next → Install.
+1. **Windows Installer (Recommended):** Download **`OnyxSetup-v4.3.1-x64.exe`** → Next → Install.
    - Clean per-user install into `%LOCALAPPDATA%\Programs\Onyx` (**no admin rights required**).
    - Optional *"Start Onyx automatically when Windows starts"* checkbox built in.
-2. **Portable ZIP:** Download **`Onyx-v4.3.0-win64-portable.zip`** → extract anywhere → double-click **`onyx.exe`**.
+2. **Portable ZIP:** Download **`Onyx-v4.3.1-win64-portable.zip`** → extract anywhere → double-click **`onyx.exe`**.
 
 > **SmartScreen note:** Because Onyx is an independent free open-source release without a paid EV code-signing certificate, Windows SmartScreen may show a one-time *"More info → Run anyway"* prompt on first launch. You can verify every download against `SHA256SUMS.txt` or compile straight from source in under 30 seconds below.
 
