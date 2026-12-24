@@ -156,7 +156,7 @@ dependencies = [
 
 [[package]]
 name = "onyx"
-version = "4.3.1"
+version = "4.3.2"
 dependencies = [
  "chrono",
  "serde",

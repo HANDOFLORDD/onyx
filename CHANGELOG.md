@@ -2,6 +2,15 @@
 
 All notable changes to **Onyx** are documented here.
 
+## [4.3.2] — 2026-12-24
+
+- **Browser Media Truth Verifier:** Defeats Chromium/Brave + YouTube inline hover-preview and multi-tab SMTC poisoning via Windows UI Automation (`IUIAutomation`), automatically rejecting fake hovered titles/thumbnails/LIVE badges and recovering the true YouTube channel & crisp 16:9 thumbnail via keyless `oEmbed`.
+- **Media UI Fix:** Dynamically measures `LIVE STREAM` label width so live badges never clip on narrower notch widths.
+- **Security & Supply-Chain Hardening (Rustyard Review):**
+  - Strictly allowlists HTTPS `*.espncdn.com` / `*.espn.com` hosts for team crest downloads in `src/sport.rs` and `www.youtube.com` / `i.ytimg.com` in `src/browser_truth.rs`.
+  - Adds `--help` and `--version` CLI flags that print and exit immediately without spawning threads, windows, or network calls.
+  - Pins all GitHub Actions in CI & Release workflows to full commit SHAs and removes unpinned `choco` installs.
+
 ## [4.3.1] — 2026-12-24
 
 - **Verified GitHub Actions Releases:** Automated Windows x64 builds, Inno Setup packaging, `SHA256SUMS.txt`, and GitHub Build Provenance Attestation (`actions/attest-build-provenance`) directly from source.

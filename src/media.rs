@@ -1,3 +1,4 @@
+use crate::browser_truth::{BrowserTruthInspector, BrowserVerifyResult, YtRecoveryCache};
 use crate::icons::{extract_exe_icon, IconBuffer};
 use chrono::Utc;
 use std::collections::{HashMap, HashSet};
@@ -559,6 +560,8 @@ struct MediaCandidate {
     can_seek: bool,
     timeline_updated_at: Option<Instant>,
     last_active_ms: u64,
+    smtc_art_blocked: bool,
+    override_thumb_bytes: Option<Vec<u8>>,
     backend: SessionBackend,
 }
 
@@ -587,6 +590,8 @@ pub fn spawn_media_worker(
 
         let mut wic: Option<IWICImagingFactory> = None;
         let mut oracle = WasapiTruthOracle::new();
+        let mut browser_truth = BrowserTruthInspector::new();
+        let yt_recovery = YtRecoveryCache::new();
 
         let mut manager: Option<GlobalSystemMediaTransportControlsSessionManager> = None;
         let mut subs: HashMap<usize, SubscribedSmtcSession> = HashMap::new();
@@ -877,7 +882,7 @@ pub fn spawn_media_worker(
                             continue;
                         }
 
-                        let (clean_title, clean_artist, site_hint, title_is_video) = clean_media_metadata(
+                        let (mut clean_title, mut clean_artist, mut site_hint, title_is_video) = clean_media_metadata(
                             &raw_title,
                             &raw_artist,
                             &raw_album,
@@ -885,8 +890,9 @@ pub fn spawn_media_worker(
                             &base_source_name,
                             is_browser,
                         );
+                        let mut raw_album = raw_album;
 
-                        let source_display = if let Some(ref site) = site_hint {
+                        let mut source_display = if let Some(ref site) = site_hint {
                             if is_browser {
                                 format!("{} · {}", site, base_source_name)
                             } else {
@@ -896,7 +902,7 @@ pub fn spawn_media_worker(
                             base_source_name.clone()
                         };
 
-                        let is_video = match pb_type {
+                        let mut is_video = match pb_type {
                             Some(t) if t == MediaPlaybackType::Video => true,
                             Some(t) if t == MediaPlaybackType::Music => false,
                             _ => title_is_video || is_video_app(&source_key),
@@ -904,7 +910,8 @@ pub fn spawn_media_worker(
 
                         // Cross-reference WASAPI audio truth!
                         let is_app_muted = oracle.is_app_muted(&source_key);
-                        let is_audible = is_playing && !is_app_muted && oracle.is_recently_audible(&source_key, 2800);
+                        let mut is_playing = is_playing;
+                        let mut is_audible = is_playing && !is_app_muted && oracle.is_recently_audible(&source_key, 2800);
                         let process_alive = oracle.has_live_process(&source_key);
 
                         if is_playing && (!is_app_muted || !process_alive) {
@@ -931,15 +938,15 @@ pub fn spawn_media_worker(
                         }
 
                         // Timeline parsing + PlaybackRate + anti-backward-stutter anchor + Live/DVR detection
-                        let track_key = format!("{}|{}", session_id, clean_title);
+                        let mut track_key = format!("{}|{}", session_id, clean_title);
                         let (
                             start_ticks,
-                            dur_ticks,
-                            pos_secs,
-                            dur_secs,
-                            can_seek,
-                            is_live_stream,
-                            tl_updated_at,
+                            mut dur_ticks,
+                            mut pos_secs,
+                            mut dur_secs,
+                            mut can_seek,
+                            mut is_live_stream,
+                            mut tl_updated_at,
                         ) = extract_timeline(
                             &sess,
                             &session_id,
@@ -954,6 +961,60 @@ pub fn spawn_media_worker(
                             &mut anchors,
                             &mut live_tracks,
                         );
+
+                        // Browser Truth Verifier: defeat Chromium/YouTube inline hover-preview & multi-tab SMTC poisoning!
+                        let mut smtc_art_blocked = false;
+                        let mut override_thumb_bytes: Option<Vec<u8>> = None;
+                        if is_browser {
+                            if let Some((b_hwnd, b_win_title)) =
+                                find_browser_main_window(&mut oracle, &source_key)
+                            {
+                                if let BrowserVerifyResult::Override(truth) = browser_truth.verify_smtc(
+                                    &source_key,
+                                    b_hwnd,
+                                    &b_win_title,
+                                    &clean_title,
+                                    is_live_stream,
+                                    dur_secs,
+                                    is_audible,
+                                ) {
+                                    clean_title = truth.clean_title;
+                                    site_hint = truth.site;
+                                    source_display = if let Some(ref site) = site_hint {
+                                        format!("{} · {}", site, base_source_name)
+                                    } else {
+                                        base_source_name.clone()
+                                    };
+                                    is_video = truth.is_video || is_video;
+                                    clean_artist.clear();
+                                    raw_album.clear();
+                                    // Never leak poisoned hover-preview LIVE badge or wrong video's timeline!
+                                    is_live_stream = false;
+                                    dur_ticks = 0;
+                                    pos_secs = 0.0;
+                                    dur_secs = 0.0;
+                                    can_seek = false;
+                                    tl_updated_at = None;
+                                    smtc_art_blocked = true;
+                                    track_key = format!("{}|{}", session_id, clean_title);
+                                    // Keep Play/Pause state truthful to actual tab audio instead of frozen preview!
+                                    is_playing = truth.audio_playing || is_audible;
+                                    is_audible = is_playing && !is_app_muted;
+
+                                    if let Some(ref vid) = truth.video_id {
+                                        let wake_cb = wake_tx.clone();
+                                        if let Some(rec) = yt_recovery.get_or_spawn(vid, move || {
+                                            let _ = wake_cb.send(WorkerMsg::SmtcEvent);
+                                        }) {
+                                            if !rec.author.is_empty() {
+                                                clean_artist = rec.author;
+                                            }
+                                            override_thumb_bytes = rec.thumb_bytes;
+                                        }
+                                    }
+                                }
+                            }
+                        }
 
                         smtc_covered_keys.insert(source_key.clone());
 
@@ -984,6 +1045,8 @@ pub fn spawn_media_worker(
                             can_seek,
                             timeline_updated_at: tl_updated_at,
                             last_active_ms,
+                            smtc_art_blocked,
+                            override_thumb_bytes,
                             backend: SessionBackend::Smtc(sess, props),
                         });
                     }
@@ -1064,6 +1127,8 @@ pub fn spawn_media_worker(
                     can_seek: false,
                     timeline_updated_at: None,
                     last_active_ms,
+                    smtc_art_blocked: false,
+                    override_thumb_bytes: None,
                     backend: SessionBackend::FallbackHwnd(hwnd),
                 });
             }
@@ -1143,6 +1208,7 @@ pub fn spawn_media_worker(
                         }
                     }
                     MediaCmd::ForceRefresh => {
+                        browser_truth.clear_cache();
                         next_art_retry = Some(Instant::now());
                     }
                     MediaCmd::PlayPause | MediaCmd::Next | MediaCmd::Prev | MediaCmd::SeekFraction(_) => {
@@ -1231,7 +1297,34 @@ pub fn spawn_media_worker(
 
                 let need_art = cached_art.is_none() || smtc_event_fired || art_retry_due;
                 if need_art {
-                    if let SessionBackend::Smtc(_, ref props) = top.backend {
+                    if let Some(ref bytes) = top.override_thumb_bytes {
+                        if wic.is_none() {
+                            wic = unsafe {
+                                CoCreateInstance(&CLSID_WICImagingFactory, None, CLSCTX_INPROC_SERVER).ok()
+                            };
+                        }
+                        if let Some(ref factory) = wic {
+                            let sig = quick_bytes_sig(bytes);
+                            if cur_track_art_sig != Some(sig) {
+                                if let Some((hero, mini, aspect, tint)) =
+                                    decode_thumbnail_single_pass(factory, bytes)
+                                {
+                                    cur_track_art_sig = Some(sig);
+                                    cached_art = Some(hero);
+                                    cached_mini = Some(mini);
+                                    cached_aspect = aspect;
+                                    cached_tint = tint;
+                                    art_ver = art_ver.wrapping_add(1);
+                                    next_art_retry = None;
+                                }
+                            } else if cached_art.is_some() {
+                                next_art_retry = None;
+                            }
+                        }
+                    } else if top.smtc_art_blocked {
+                        // SMTC thumbnail is from a poisoned hover preview / wrong tab — keep clean until recovered art arrives!
+                        next_art_retry = None;
+                    } else if let SessionBackend::Smtc(_, ref props) = top.backend {
                         if wic.is_none() {
                             wic = unsafe {
                                 CoCreateInstance(&CLSID_WICImagingFactory, None, CLSCTX_INPROC_SERVER).ok()
@@ -1948,6 +2041,74 @@ fn foreground_window_pid() -> u32 {
         GetWindowThreadProcessId(hwnd, Some(&mut pid));
         pid
     }
+}
+
+struct BrowserEnumCtx<'a> {
+    oracle: &'a mut WasapiTruthOracle,
+    target_key: &'a str,
+    fg: HWND,
+    best: Option<(HWND, String, i64)>,
+}
+
+unsafe extern "system" fn enum_browser_windows_cb(hwnd: HWND, lparam: LPARAM) -> BOOL {
+    let ctx = &mut *(lparam.0 as *mut BrowserEnumCtx<'_>);
+    if !IsWindowVisible(hwnd).as_bool() {
+        return BOOL(1);
+    }
+    let mut pid = 0u32;
+    GetWindowThreadProcessId(hwnd, Some(&mut pid));
+    if pid == 0 {
+        return BOOL(1);
+    }
+    if ctx.oracle.resolve_pid(pid).0 != ctx.target_key {
+        return BOOL(1);
+    }
+    let mut buf = [0u16; 320];
+    let len = GetWindowTextW(hwnd, &mut buf);
+    if len <= 0 {
+        return BOOL(1);
+    }
+    let title = String::from_utf16_lossy(&buf[..len as usize]);
+    let trimmed = title.trim();
+    if trimmed.is_empty() {
+        return BOOL(1);
+    }
+    let mut rc = windows::Win32::Foundation::RECT::default();
+    let area = if GetWindowRect(hwnd, &mut rc).is_ok() {
+        ((rc.right - rc.left).max(0) as i64) * ((rc.bottom - rc.top).max(0) as i64)
+    } else {
+        0
+    };
+    if area < 10_000 {
+        return BOOL(1);
+    }
+    let score = area + if hwnd == ctx.fg { 100_000_000 } else { 0 };
+    if ctx.best.as_ref().map(|b| score > b.2).unwrap_or(true) {
+        ctx.best = Some((hwnd, trimmed.to_string(), score));
+    }
+    BOOL(1)
+}
+
+/// Finds the primary visible browser HWND by canonical exe key (works even when WASAPI reports
+/// Chromium's AudioService subprocess PID instead of the main UI browser PID!).
+fn find_browser_main_window(
+    oracle: &mut WasapiTruthOracle,
+    source_key: &str,
+) -> Option<(HWND, String)> {
+    let fg = unsafe { GetForegroundWindow() };
+    let mut ctx = BrowserEnumCtx {
+        oracle,
+        target_key: source_key,
+        fg,
+        best: None,
+    };
+    unsafe {
+        let _ = EnumWindows(
+            Some(enum_browser_windows_cb),
+            LPARAM(&mut ctx as *mut BrowserEnumCtx<'_> as isize),
+        );
+    }
+    ctx.best.map(|(h, t, _)| (h, t))
 }
 
 struct EnumCtx {

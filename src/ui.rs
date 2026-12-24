@@ -2011,8 +2011,21 @@ fn draw_media_now_playing(
         if inp.media.is_live_stream {
             let bar_h = (4.0 * m.s).clamp(3.6, 5.0);
             let bar_y = bar_row_y + (bar_row_h - bar_h) * 0.5;
-            c.fill_rr(info_x, bar_y, info_w - 58.0 * m.s, bar_h, bar_h * 0.5, pal.danger.with_alpha(0.55 * alpha));
-            c.draw_text("LIVE STREAM", &f.mono_10, info_x + info_w - 56.0 * m.s, bar_row_y, 56.0 * m.s, bar_row_h, pal.danger.fade(alpha), align_right(), None);
+            let live_label = "LIVE STREAM";
+            let live_w = (c.measure_text_width(live_label, &f.mono_10) + 6.0).max(68.0 * m.s);
+            let live_bar_w = (info_w - live_w - 8.0).max(24.0);
+            c.fill_rr(info_x, bar_y, live_bar_w, bar_h, bar_h * 0.5, pal.danger.with_alpha(0.55 * alpha));
+            c.draw_text(
+                live_label,
+                &f.mono_10,
+                info_x + info_w - live_w,
+                bar_row_y,
+                live_w,
+                bar_row_h,
+                pal.danger.fade(alpha),
+                align_right(),
+                None,
+            );
         } else if inp.media.duration_secs > 1.0 {
             let pos = inp.media.live_position_secs();
             let dur = inp.media.duration_secs;

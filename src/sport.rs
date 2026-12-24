@@ -1522,24 +1522,36 @@ fn load_or_fetch_logo(
     None
 }
 
+fn is_allowed_espn_logo_host(host: &str) -> bool {
+    if host.is_empty() || host.contains(':') || host.contains('@') || host.contains('\\') {
+        return false;
+    }
+    let low = host.to_ascii_lowercase();
+    low == "espncdn.com"
+        || low.ends_with(".espncdn.com")
+        || low == "espn.com"
+        || low.ends_with(".espn.com")
+}
+
 fn parse_url(url: &str) -> Option<(String, String, bool)> {
     let trimmed = url.trim();
-    let (rest, tls) = if let Some(r) = trimmed.strip_prefix("https://") {
-        (r, true)
-    } else if let Some(r) = trimmed.strip_prefix("http://") {
-        (r, false)
+    let rest = if let Some(r) = trimmed.strip_prefix("https://") {
+        r
     } else if let Some(r) = trimmed.strip_prefix("//") {
-        (r, true)
+        r
+    } else if let Some(r) = trimmed.strip_prefix("http://") {
+        // Always upgrade ESPN CDN logo URLs to HTTPS.
+        r
     } else {
         return None;
     };
     let slash = rest.find('/')?;
     let host = &rest[..slash];
     let path = &rest[slash..];
-    if host.is_empty() || path.is_empty() {
+    if !is_allowed_espn_logo_host(host) || path.is_empty() {
         return None;
     }
-    Some((host.to_string(), path.to_string(), tls))
+    Some((host.to_string(), path.to_string(), true))
 }
 
 /// Decodes a club crest PNG once via Windows WIC:

@@ -1,6 +1,7 @@
 #![windows_subsystem = "windows"]
 
 mod audio;
+mod browser_truth;
 mod compositor;
 mod config;
 mod focus;
@@ -2732,7 +2733,46 @@ unsafe extern "system" fn wnd_proc(
     DefWindowProcW(hwnd, msg, wparam, lparam)
 }
 
+fn handle_cli_flags() -> bool {
+    let mut args = std::env::args().skip(1);
+    let Some(first) = args.next() else {
+        return false;
+    };
+    match first.as_str() {
+        "-V" | "--version" => {
+            unsafe {
+                let _ = windows::Win32::System::Console::AttachConsole(
+                    windows::Win32::System::Console::ATTACH_PARENT_PROCESS,
+                );
+            }
+            println!("onyx {}", env!("CARGO_PKG_VERSION"));
+            true
+        }
+        "-h" | "--help" => {
+            unsafe {
+                let _ = windows::Win32::System::Console::AttachConsole(
+                    windows::Win32::System::Console::ATTACH_PARENT_PROCESS,
+                );
+            }
+            println!(
+                "Onyx {} — Pure-Rust Dynamic Island & Desktop Notch for Windows 11\n\
+                 License: GPL-3.0-or-later\n\
+                 Homepage: https://github.com/HANDOFLORDD/onyx\n\n\
+                 USAGE:\n    onyx.exe [OPTIONS]\n\n\
+                 OPTIONS:\n    -h, --help       Print help information and exit\n    -V, --version    Print version information and exit",
+                env!("CARGO_PKG_VERSION")
+            );
+            true
+        }
+        _ => false,
+    }
+}
+
 fn main() {
+    if handle_cli_flags() {
+        return;
+    }
+
     unsafe {
         let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
 
