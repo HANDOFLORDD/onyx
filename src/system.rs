@@ -1,0 +1,473 @@
+use crate::config::QuickAppSlot;
+use crate::icons::{extract_exe_icon, extract_shell_file_icon, IconBuffer};
+use std::collections::HashMap;
+use std::os::windows::process::CommandExt;
+use std::path::Path;
+use std::process::{Command, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{mpsc, Arc, Mutex};
+use std::thread;
+use std::time::{Duration, Instant};
+use windows::core::PCWSTR;
+use windows::Win32::Foundation::FILETIME;
+use windows::Win32::NetworkManagement::IpHelper::{
+    FreeMibTable, GetIfTable2, MIB_IF_TABLE2,
+};
+use windows::Win32::NetworkManagement::Ndis::IfOperStatusUp;
+use windows::Win32::System::Com::{
+    CoCreateInstance, CoInitializeEx, CoUninitialize, CLSCTX_INPROC_SERVER,
+    COINIT_APARTMENTTHREADED,
+};
+use windows::Win32::System::Power::{
+    SetThreadExecutionState, ES_CONTINUOUS, ES_DISPLAY_REQUIRED, ES_SYSTEM_REQUIRED,
+};
+use windows::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX};
+use windows::Win32::System::Threading::GetSystemTimes;
+use windows::Win32::UI::Input::KeyboardAndMouse::{
+    SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYEVENTF_KEYUP, VK_LWIN, VK_S,
+    VK_SHIFT,
+};
+use windows::Win32::UI::Shell::Common::COMDLG_FILTERSPEC;
+use windows::Win32::UI::Shell::{
+    FileOpenDialog, IFileOpenDialog, ShellExecuteW, FOS_FILEMUSTEXIST, FOS_FORCEFILESYSTEM,
+    SIGDN_FILESYSPATH,
+};
+use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
+
+const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+
+#[derive(Clone, Debug)]
+pub struct SystemSnapshot {
+    pub cpu_pct: f32,
+    pub cpu_history: [f32; 24],
+    pub ram_used_gb: f32,
+    pub ram_total_gb: f32,
+    pub ram_pct: f32,
+    pub gpu_temp_c: Option<u32>,
+    pub gpu_util_pct: Option<u32>,
+    pub gpu_history: [f32; 24],
+    pub gpu_vram_used_gb: Option<f32>,
+    pub gpu_vram_total_gb: Option<f32>,
+    pub net_down_kbps: f32,
+    pub net_up_kbps: f32,
+    pub net_history: [f32; 20],
+    pub caffeine_on: bool,
+}
+
+impl Default for SystemSnapshot {
+    fn default() -> Self {
+        Self {
+            cpu_pct: 0.0,
+            cpu_history: [0.0; 24],
+            ram_used_gb: 0.0,
+            ram_total_gb: 32.0,
+            ram_pct: 0.0,
+            gpu_temp_c: None,
+            gpu_util_pct: None,
+            gpu_history: [0.0; 24],
+            gpu_vram_used_gb: None,
+            gpu_vram_total_gb: None,
+            net_down_kbps: 0.0,
+            net_up_kbps: 0.0,
+            net_history: [0.0; 20],
+            caffeine_on: false,
+        }
+    }
+}
+
+/// Zero-resident-RAM GPU stats query!
+/// Never loads `nvml.dll` in-process (NVIDIA pins `nvml.dll` ~30 MB permanently even after `FreeLibrary`).
+/// Runs short-lived `nvidia-smi` ONLY while the System tab is actively visible (`0 MB` idle footprint!).
+fn query_gpu_via_nvidia_smi() -> (Option<u32>, Option<u32>, Option<f32>, Option<f32>) {
+    let out = Command::new("nvidia-smi")
+        .args([
+            "--query-gpu=temperature.gpu,utilization.gpu,memory.used,memory.total",
+            "--format=csv,noheader,nounits",
+        ])
+        .stdin(Stdio::null())
+        .stderr(Stdio::null())
+        .creation_flags(CREATE_NO_WINDOW)
+        .output();
+
+    let Ok(o) = out else {
+        return (None, None, None, None);
+    };
+    if !o.status.success() {
+        return (None, None, None, None);
+    }
+    let line = String::from_utf8_lossy(&o.stdout);
+    let first = line.lines().next().unwrap_or("").trim();
+    let parts: Vec<&str> = first.split(',').map(|s| s.trim()).collect();
+    if parts.len() < 4 {
+        return (None, None, None, None);
+    }
+    let temp = parts[0].parse::<u32>().ok();
+    let util = parts[1].parse::<u32>().ok();
+    let used_gb = parts[2].parse::<f32>().ok().map(|mb| mb / 1024.0);
+    let total_gb = parts[3].parse::<f32>().ok().map(|mb| mb / 1024.0);
+    (temp, util, used_gb, total_gb)
+}
+
+pub fn spawn_system_worker(
+    shared: Arc<Mutex<SystemSnapshot>>,
+    active_polling: Arc<AtomicBool>,
+    pill_pulse_polling: Arc<AtomicBool>,
+    paused_for_gaming: Arc<AtomicBool>,
+) -> mpsc::Sender<()> {
+    let (wake_tx, wake_rx) = mpsc::channel::<()>();
+    thread::spawn(move || {
+        let mut prev_cpu = read_cpu_times();
+        let mut prev_net = read_net_bytes();
+        let mut prev_net_at = Instant::now();
+        let mut history = [0.0_f32; 24];
+        let mut gpu_history = [0.0_f32; 24];
+        let mut net_history = [0.0_f32; 20];
+        let mut last_gpu_poll: Option<Instant> = None;
+        let mut cached_gpu: (Option<u32>, Option<u32>, Option<f32>, Option<f32>) =
+            (None, None, None, None);
+
+        loop {
+            if paused_for_gaming.load(Ordering::Acquire) {
+                let _ = wake_rx.recv_timeout(Duration::from_millis(1500));
+                while wake_rx.try_recv().is_ok() {}
+                continue;
+            }
+
+            let full_active = active_polling.load(Ordering::Acquire);
+            let mini_pulse = pill_pulse_polling.load(Ordering::Acquire);
+
+            if !full_active && !mini_pulse {
+                // Wakes in 0.1ms the instant user switches to System tab (zero 850ms stale delay!)
+                let _ = wake_rx.recv_timeout(Duration::from_millis(850));
+                while wake_rx.try_recv().is_ok() {}
+                continue;
+            }
+
+            let cur_cpu = read_cpu_times();
+            let cpu_pct = compute_cpu_pct(prev_cpu, cur_cpu);
+            prev_cpu = cur_cpu;
+
+            let (ram_used, ram_total, ram_pct) = read_ram_gb();
+
+            if full_active {
+                history.rotate_left(1);
+                history[23] = cpu_pct;
+
+                let cur_net = read_net_bytes();
+                let dt = prev_net_at.elapsed().as_secs_f32().max(0.1);
+                prev_net_at = Instant::now();
+                let down_kbps = (cur_net.0.saturating_sub(prev_net.0) as f32 / 1024.0) / dt;
+                let up_kbps = (cur_net.1.saturating_sub(prev_net.1) as f32 / 1024.0) / dt;
+                prev_net = cur_net;
+
+                // Publish instant CPU + RAM + Net BEFORE nvidia-smi runs so System tab is never blank!
+                net_history.rotate_left(1);
+                net_history[19] = down_kbps + up_kbps;
+                if let Ok(mut g) = shared.lock() {
+                    g.cpu_pct = cpu_pct;
+                    g.cpu_history = history;
+                    g.ram_used_gb = ram_used;
+                    g.ram_total_gb = ram_total;
+                    g.ram_pct = ram_pct;
+                    g.net_down_kbps = down_kbps;
+                    g.net_up_kbps = up_kbps;
+                    g.net_history = net_history;
+                }
+
+                // Poll GPU via zero-RAM nvidia-smi at most once every 2.0s ONLY while System tab is open!
+                if last_gpu_poll.map(|t| t.elapsed() >= Duration::from_millis(1900)).unwrap_or(true) {
+                    cached_gpu = query_gpu_via_nvidia_smi();
+                    last_gpu_poll = Some(Instant::now());
+                }
+
+                let (gpu_temp_c, gpu_util_pct, gpu_vram_used_gb, gpu_vram_total_gb) = cached_gpu;
+                gpu_history.rotate_left(1);
+                gpu_history[23] = gpu_util_pct.unwrap_or(0) as f32;
+
+                if let Ok(mut g) = shared.lock() {
+                    g.gpu_temp_c = gpu_temp_c;
+                    g.gpu_util_pct = gpu_util_pct;
+                    g.gpu_history = gpu_history;
+                    g.gpu_vram_used_gb = gpu_vram_used_gb;
+                    g.gpu_vram_total_gb = gpu_vram_total_gb;
+                }
+                let _ = wake_rx.recv_timeout(Duration::from_millis(950));
+                while wake_rx.try_recv().is_ok() {}
+            } else {
+                // Ultra-light SystemPulse idle pill mode: pure Win32 CPU + RAM only (~0.00% CPU, 0 MB extra!)
+                if let Ok(mut g) = shared.lock() {
+                    g.cpu_pct = cpu_pct;
+                    g.ram_used_gb = ram_used;
+                    g.ram_total_gb = ram_total;
+                    g.ram_pct = ram_pct;
+                }
+                let _ = wake_rx.recv_timeout(Duration::from_millis(1800));
+                while wake_rx.try_recv().is_ok() {}
+            }
+        }
+    });
+    wake_tx
+}
+
+fn ft_u64(ft: FILETIME) -> u64 {
+    ((ft.dwHighDateTime as u64) << 32) | (ft.dwLowDateTime as u64)
+}
+
+fn read_cpu_times() -> (u64, u64, u64) {
+    unsafe {
+        let mut idle = FILETIME::default();
+        let mut kernel = FILETIME::default();
+        let mut user = FILETIME::default();
+        if GetSystemTimes(Some(&mut idle), Some(&mut kernel), Some(&mut user)).is_ok() {
+            (ft_u64(idle), ft_u64(kernel), ft_u64(user))
+        } else {
+            (0, 0, 0)
+        }
+    }
+}
+
+fn compute_cpu_pct(prev: (u64, u64, u64), cur: (u64, u64, u64)) -> f32 {
+    let di = cur.0.saturating_sub(prev.0);
+    let dk = cur.1.saturating_sub(prev.1);
+    let du = cur.2.saturating_sub(prev.2);
+    let total = dk.saturating_add(du);
+    if total == 0 {
+        return 0.0;
+    }
+    let busy = total.saturating_sub(di);
+    ((busy as f64 / total as f64) * 100.0).clamp(0.0, 100.0) as f32
+}
+
+fn read_ram_gb() -> (f32, f32, f32) {
+    unsafe {
+        let mut ms = MEMORYSTATUSEX {
+            dwLength: std::mem::size_of::<MEMORYSTATUSEX>() as u32,
+            ..Default::default()
+        };
+        if GlobalMemoryStatusEx(&mut ms).is_ok() && ms.ullTotalPhys > 0 {
+            let total = ms.ullTotalPhys as f64 / 1_073_741_824.0;
+            let used = (ms.ullTotalPhys.saturating_sub(ms.ullAvailPhys)) as f64 / 1_073_741_824.0;
+            let pct = (used / total * 100.0).clamp(0.0, 100.0) as f32;
+            return (used as f32, total as f32, pct);
+        }
+    }
+    (0.0, 32.0, 0.0)
+}
+
+fn read_net_bytes() -> (u64, u64) {
+    unsafe {
+        let mut table: *mut MIB_IF_TABLE2 = std::ptr::null_mut();
+        if GetIfTable2(&mut table).is_err() || table.is_null() {
+            return (0, 0);
+        }
+        let count = (*table).NumEntries as usize;
+        let rows = std::slice::from_raw_parts((*table).Table.as_ptr(), count);
+        let mut rx = 0u64;
+        let mut tx = 0u64;
+        for r in rows {
+            if r.OperStatus == IfOperStatusUp
+                && r.Type != 24
+                && r.InterfaceAndOperStatusFlags._bitfield & 0x01 != 0
+            {
+                rx = rx.saturating_add(r.InOctets);
+                tx = tx.saturating_add(r.OutOctets);
+            }
+        }
+        FreeMibTable(table as *const _);
+        (rx, tx)
+    }
+}
+
+pub fn set_caffeine(enabled: bool) {
+    unsafe {
+        let flags = if enabled {
+            ES_CONTINUOUS | ES_DISPLAY_REQUIRED | ES_SYSTEM_REQUIRED
+        } else {
+            ES_CONTINUOUS
+        };
+        let _ = SetThreadExecutionState(flags);
+    }
+}
+
+/// Launches a user-configured quick-launch app (`.exe`, `.lnk`, `.bat`, `.cmd`, or folder)
+/// asynchronously off the UI thread via Windows `ShellExecuteW` (zero frame stalls).
+pub fn launch_quick_app(path: &str) {
+    let target = path.trim().to_string();
+    if target.is_empty() {
+        return;
+    }
+    thread::spawn(move || {
+        let op_w: Vec<u16> = "open\0".encode_utf16().collect();
+        let file_w: Vec<u16> = target.encode_utf16().chain(Some(0)).collect();
+        let dir_w: Option<Vec<u16>> = Path::new(&target)
+            .parent()
+            .and_then(|p| p.to_str())
+            .filter(|s| !s.is_empty())
+            .map(|s| s.encode_utf16().chain(Some(0)).collect());
+        unsafe {
+            let _ = ShellExecuteW(
+                None,
+                PCWSTR(op_w.as_ptr()),
+                PCWSTR(file_w.as_ptr()),
+                PCWSTR::null(),
+                dir_w
+                    .as_ref()
+                    .map(|v| PCWSTR(v.as_ptr()))
+                    .unwrap_or(PCWSTR::null()),
+                SW_SHOWNORMAL,
+            );
+        }
+    });
+}
+
+/// Opens the native Windows File Open Dialog (must run on a background STA thread) so the user
+/// can pick any `.exe`, `.lnk`, `.bat`, or `.cmd` to pin into a System quick-launch slot.
+pub fn pick_quick_app_dialog() -> Option<(String, String)> {
+    unsafe {
+        let hr = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
+        let need_uninit = hr.is_ok();
+
+        let result = (|| -> Option<(String, String)> {
+            let dialog: IFileOpenDialog =
+                CoCreateInstance(&FileOpenDialog, None, CLSCTX_INPROC_SERVER).ok()?;
+            let title_w: Vec<u16> = "Choose an app for Onyx Quick Launch\0"
+                .encode_utf16()
+                .collect();
+            let _ = dialog.SetTitle(PCWSTR(title_w.as_ptr()));
+
+            let opts = dialog.GetOptions().unwrap_or_default();
+            let _ = dialog.SetOptions(opts | FOS_FORCEFILESYSTEM | FOS_FILEMUSTEXIST);
+
+            let f1_name: Vec<u16> = "Applications (*.exe;*.lnk;*.bat;*.cmd)\0"
+                .encode_utf16()
+                .collect();
+            let f1_spec: Vec<u16> = "*.exe;*.lnk;*.bat;*.cmd\0".encode_utf16().collect();
+            let f2_name: Vec<u16> = "All Files (*.*)\0".encode_utf16().collect();
+            let f2_spec: Vec<u16> = "*.*\0".encode_utf16().collect();
+            let specs = [
+                COMDLG_FILTERSPEC {
+                    pszName: PCWSTR(f1_name.as_ptr()),
+                    pszSpec: PCWSTR(f1_spec.as_ptr()),
+                },
+                COMDLG_FILTERSPEC {
+                    pszName: PCWSTR(f2_name.as_ptr()),
+                    pszSpec: PCWSTR(f2_spec.as_ptr()),
+                },
+            ];
+            let _ = dialog.SetFileTypes(&specs);
+            let _ = dialog.SetFileTypeIndex(1);
+
+            if dialog.Show(None).is_err() {
+                return None;
+            }
+            let item = dialog.GetResult().ok()?;
+            let pwstr = item.GetDisplayName(SIGDN_FILESYSPATH).ok()?;
+            let path = pwstr.to_string().ok()?;
+            windows::Win32::System::Com::CoTaskMemFree(Some(pwstr.0 as *const _));
+
+            let clean_path = path.trim().to_string();
+            if clean_path.is_empty() {
+                return None;
+            }
+            let name = derive_app_label(&clean_path);
+            Some((name, clean_path))
+        })();
+
+        if need_uninit {
+            CoUninitialize();
+        }
+        result
+    }
+}
+
+pub fn derive_app_label(path: &str) -> String {
+    let stem = Path::new(path)
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .unwrap_or("App")
+        .trim();
+    match stem.to_ascii_lowercase().as_str() {
+        "explorer" => "Files".to_string(),
+        "wt" | "windowsterminal" | "cmd" | "powershell" | "pwsh" => "Terminal".to_string(),
+        "code" => "VS Code".to_string(),
+        "chrome" => "Chrome".to_string(),
+        "msedge" => "Edge".to_string(),
+        "brave" => "Brave".to_string(),
+        "firefox" => "Firefox".to_string(),
+        "discord" => "Discord".to_string(),
+        "spotify" => "Spotify".to_string(),
+        "steam" => "Steam".to_string(),
+        "notepad" => "Notepad".to_string(),
+        "calc" | "calculatorapp" => "Calc".to_string(),
+        "rustystreams" => "RustyStreams".to_string(),
+        "lumen" => "Lumen".to_string(),
+        _ => {
+            let mut chars = stem.chars();
+            match chars.next() {
+                None => "App".to_string(),
+                Some(first) => {
+                    let mut out = first.to_uppercase().to_string();
+                    out.push_str(chars.as_str());
+                    out
+                }
+            }
+        }
+    }
+}
+
+pub fn dock_slot_icon_key(slot: usize) -> String {
+    format!("dock_slot_{}", slot)
+}
+
+pub fn extract_quick_app_icon(path: &str) -> Option<IconBuffer> {
+    let p = path.trim();
+    if p.is_empty() {
+        return None;
+    }
+    extract_exe_icon(p, 0).or_else(|| extract_shell_file_icon(p))
+}
+
+pub fn trigger_snip() {
+    unsafe {
+        let make = |vk: u16, up: bool| INPUT {
+            r#type: INPUT_KEYBOARD,
+            Anonymous: INPUT_0 {
+                ki: KEYBDINPUT {
+                    wVk: windows::Win32::UI::Input::KeyboardAndMouse::VIRTUAL_KEY(vk),
+                    dwFlags: if up { KEYEVENTF_KEYUP } else { Default::default() },
+                    ..Default::default()
+                },
+            },
+        };
+        let inputs = [
+            make(VK_LWIN.0, false),
+            make(VK_SHIFT.0, false),
+            make(VK_S.0, false),
+            make(VK_S.0, true),
+            make(VK_SHIFT.0, true),
+            make(VK_LWIN.0, true),
+        ];
+        let _ = SendInput(&inputs, std::mem::size_of::<INPUT>() as i32);
+    }
+}
+
+pub fn format_net_speed(kbps: f32) -> String {
+    if kbps >= 1024.0 {
+        format!("{:.1} MB/s", kbps / 1024.0)
+    } else {
+        format!("{:.0} KB/s", kbps.max(0.0))
+    }
+}
+
+/// Extracts real Windows app icons for the user's configured System Quick-Launch slots.
+pub fn load_dock_app_icons(slots: &[QuickAppSlot]) -> HashMap<String, IconBuffer> {
+    let mut map = HashMap::new();
+    for (idx, slot) in slots.iter().enumerate() {
+        if !slot.is_empty() {
+            if let Some(buf) = extract_quick_app_icon(&slot.path) {
+                map.insert(dock_slot_icon_key(idx), buf);
+            }
+        }
+    }
+    map
+}
