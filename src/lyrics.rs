@@ -246,7 +246,7 @@ fn parse_lrc_timestamp(tag: &str) -> Option<f64> {
 fn http_get_https(host: &str, path: &str) -> Option<String> {
     unsafe {
         let session = WinHttpOpen(
-            w!("RustyNotch/5.0 (https://github.com/HANDOFLORDD/onyx)"),
+            w!("RustyNotch/5.0 (https://github.com/HANDOFLORDD/rustynotch)"),
             WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY,
             PCWSTR::null(),
             PCWSTR::null(),

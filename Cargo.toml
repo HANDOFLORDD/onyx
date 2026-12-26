@@ -3,7 +3,7 @@ name = "onyx"
 version = "5.0.0"
 edition = "2021"
 license = "GPL-3.0-or-later"
-repository = "https://github.com/HANDOFLORDD/onyx"
+repository = "https://github.com/HANDOFLORDD/rustynotch"
 authors = ["HANDOFLORDD <367636860+HANDOFLORDD@users.noreply.github.com>"]
 description = "RustyNotch (formerly Onyx) — Ultra-lightweight Pure-Rust GPU Direct2D Dynamic Island & Notch for Windows 11 (Media, Quick Controls, Per-App Mixer, Multi-Sport Live Scores, File Shelf, Focus & System)"
 

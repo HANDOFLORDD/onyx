@@ -113,7 +113,7 @@ jobs:
           $notes = @(
             "## RustyNotch $tag (Beta) — Full Rework & Verified GitHub Actions Build",
             "",
-            "> **Public Beta:** RustyNotch v5 is a ground-up visual and UX rework currently in **active beta**. We're actively testing, polishing, and shipping improvements — if you find a bug, have a feature idea, or want to contribute, please open an [Issue](https://github.com/HANDOFLORDD/onyx/issues) or Pull Request!",
+            "> **Public Beta:** RustyNotch v5 is a ground-up visual and UX rework currently in **active beta**. We're actively testing, polishing, and shipping improvements — if you find a bug, have a feature idea, or want to contribute, please open an [Issue](https://github.com/HANDOFLORDD/rustynotch/issues) or Pull Request!",
             "",
             'Built and attested directly from source on GitHub Actions (`x86_64-pc-windows-msvc`).',
             "",
@@ -131,7 +131,7 @@ jobs:
             "- **Adaptive High-Refresh Engine:** Automatically adapts to every monitor's native resolution, DPI, and refresh rate (60–360 Hz) at ~15 MB idle RAM and ~0% idle CPU.",
             "- **1-Click Built-In Updater:** Check for updates straight from *Settings → Behavior* or the tray menu — downloads directly over HTTPS with SHA-256 verification and restarts seamlessly.",
             "",
-            "See [CHANGELOG.md](https://github.com/HANDOFLORDD/onyx/blob/main/CHANGELOG.md) for the full changelog.",
+            "See [CHANGELOG.md](https://github.com/HANDOFLORDD/rustynotch/blob/main/CHANGELOG.md) for the full changelog.",
             "",
             "> **License:** Free & open source under ``GPL-3.0-or-later``. Zero telemetry, zero accounts."
           ) -join "`n"

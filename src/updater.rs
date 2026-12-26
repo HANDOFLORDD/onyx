@@ -28,11 +28,10 @@ use windows::Win32::UI::WindowsAndMessaging::{PostMessageW, SW_SHOWNORMAL, WM_US
 pub const WM_UPDATE_WAKE: u32 = WM_USER + 89;
 pub const CURRENT_VERSION: &str = env!("CARGO_PKG_VERSION");
 pub const GITHUB_OWNER: &str = "HANDOFLORDD";
-/// GitHub automatically 301-redirects `onyx` if renamed to `rusty-notch`, and we also
-/// probe `rusty-notch` directly as fallback so both repo slugs always resolve.
-pub const GITHUB_REPO_PRIMARY: &str = "onyx";
-pub const GITHUB_REPO_FALLBACK: &str = "rusty-notch";
-pub const GITHUB_REPO_URL: &str = "https://github.com/HANDOFLORDD/onyx";
+/// Primary repo slug is `rustynotch` (renamed from `onyx`); GitHub also 301-redirects `onyx`.
+pub const GITHUB_REPO_PRIMARY: &str = "rustynotch";
+pub const GITHUB_REPO_FALLBACK: &str = "onyx";
+pub const GITHUB_REPO_URL: &str = "https://github.com/HANDOFLORDD/rustynotch";
 
 const MAX_UPDATE_BYTES: usize = 64 * 1024 * 1024;
 const MIN_EXE_BYTES: usize = 100 * 1024;
@@ -794,8 +793,8 @@ mod tests {
         assert_eq!(port, 443);
         assert_eq!(path, "/dl/file.exe?token=abc");
 
-        assert!(split_https_github_url("https://api.github.com/repos/HANDOFLORDD/onyx/releases/latest").is_some());
-        assert!(split_https_github_url("http://github.com/HANDOFLORDD/onyx").is_none());
+        assert!(split_https_github_url("https://api.github.com/repos/HANDOFLORDD/rustynotch/releases/latest").is_some());
+        assert!(split_https_github_url("http://github.com/HANDOFLORDD/rustynotch").is_none());
         assert!(split_https_github_url("https://evilgithub.com/file.exe").is_none());
         assert!(split_https_github_url("https://evil.githubusercontent.com.attacker.io/a").is_none());
     }

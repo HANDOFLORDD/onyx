@@ -45,8 +45,8 @@ impl VaultEngine {
                     pinned: true,
                 },
                 ClipEntry {
-                    text: "https://github.com/HANDOFLORDD/onyx".to_string(),
-                    preview: "https://github.com/HANDOFLORDD/onyx".to_string(),
+                    text: "https://github.com/HANDOFLORDD/rustynotch".to_string(),
+                    preview: "https://github.com/HANDOFLORDD/rustynotch".to_string(),
                     time: "14m ago".to_string(),
                     pinned: false,
                 },

@@ -4343,7 +4343,7 @@ fn handle_cli_flags() -> bool {
             println!(
                 "RustyNotch {} — Pure-Rust Dynamic Island & Desktop Notch for Windows 11\n\
                  License: GPL-3.0-or-later\n\
-                 Homepage: https://github.com/HANDOFLORDD/onyx\n\n\
+                 Homepage: https://github.com/HANDOFLORDD/rustynotch\n\n\
                  USAGE:\n    onyx.exe [OPTIONS]\n\n\
                  OPTIONS:\n    -h, --help                 Print help information and exit\n    -V, --version              Print version information and exit\n    --snapshot <DIR> [OPTS]    Render headless 2x HiDPI PNG previews and exit",
                 env!("CARGO_PKG_VERSION")

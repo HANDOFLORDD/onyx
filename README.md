@@ -7,17 +7,17 @@
 ### The Ultra-Lightweight Native Rust Dynamic Island & Desktop Notch for Windows 11
 **Formerly Onyx — rebuilt in v5.0 from the ground up in a ~1.9 MB pure-Rust Direct2D binary**
 
-[![Release](https://img.shields.io/github/v/release/HANDOFLORDD/onyx?color=e87a35&label=Download%20Beta&style=for-the-badge)](https://github.com/HANDOFLORDD/onyx/releases/latest)
+[![Release](https://img.shields.io/github/v/release/HANDOFLORDD/rustynotch?color=e87a35&label=Download%20Beta&style=for-the-badge)](https://github.com/HANDOFLORDD/rustynotch/releases/latest)
 [![Status](https://img.shields.io/badge/Status-Public%20Beta-f59e0b?style=for-the-badge)](#public-beta--contributing)
-[![Build](https://img.shields.io/github/actions/workflow/status/HANDOFLORDD/onyx/ci.yml?branch=main&label=CI&style=for-the-badge)](https://github.com/HANDOFLORDD/onyx/actions)
-[![Downloads](https://img.shields.io/github/downloads/HANDOFLORDD/onyx/total?color=0ea5e9&label=Downloads&style=for-the-badge)](https://github.com/HANDOFLORDD/onyx/releases)
+[![Build](https://img.shields.io/github/actions/workflow/status/HANDOFLORDD/rustynotch/ci.yml?branch=main&label=CI&style=for-the-badge)](https://github.com/HANDOFLORDD/rustynotch/actions)
+[![Downloads](https://img.shields.io/github/downloads/HANDOFLORDD/rustynotch/total?color=0ea5e9&label=Downloads&style=for-the-badge)](https://github.com/HANDOFLORDD/rustynotch/releases)
 [![Binary Size](https://img.shields.io/badge/Binary%20Size-1.9%20MB-06b6d4?style=for-the-badge)](#rustynotch-vs-electron-notch-apps)
 [![Built with Rust](https://img.shields.io/badge/Pure%20Rust-Direct2D%2060--360Hz-f97316?style=for-the-badge&logo=rust&logoColor=white)](#building-from-source)
 [![License: GPL-3.0](https://img.shields.io/badge/License-GPL--3.0-10b981?style=for-the-badge)](LICENSE)
 
 [![Listed on Rustyard](https://rustyard.store/badge.svg)](https://rustyard.store/apps/onyx/)
 
-[Download Latest Beta (v5.0.0)](https://github.com/HANDOFLORDD/onyx/releases/latest) · [Rustyard Store](https://rustyard.store/apps/onyx/) · [Showcase](#unified-velvet-glass--pure-oled) · [Features](#everything-inside-the-notch) · [Report a Bug](https://github.com/HANDOFLORDD/onyx/issues) · [FAQ](#faq)
+[Download Latest Beta (v5.0.0)](https://github.com/HANDOFLORDD/rustynotch/releases/latest) · [Rustyard Store](https://rustyard.store/apps/onyx/) · [Showcase](#unified-velvet-glass--pure-oled) · [Features](#everything-inside-the-notch) · [Report a Bug](https://github.com/HANDOFLORDD/rustynotch/issues) · [FAQ](#faq)
 
 <br />
 
@@ -34,7 +34,7 @@
 ---
 
 > [!NOTE]
-> **Public Beta — Actively Developed:** **RustyNotch v5.0** is a full visual and architectural rework currently in **public beta**. We are actively testing, polishing, and shipping updates every week. If you run into any bug, have an idea to make it better, or want to contribute code, please open an [Issue](https://github.com/HANDOFLORDD/onyx/issues) or submit a Pull Request!
+> **Public Beta — Actively Developed:** **RustyNotch v5.0** is a full visual and architectural rework currently in **public beta**. We are actively testing, polishing, and shipping updates every week. If you run into any bug, have an idea to make it better, or want to contribute code, please open an [Issue](https://github.com/HANDOFLORDD/rustynotch/issues) or submit a Pull Request!
 
 ---
 
@@ -91,7 +91,7 @@ Hover the top center of your monitor (or press `Ctrl + Alt + O`) to smoothly gli
 
 ## Quick Install (10 Seconds)
 
-Grab the latest Windows 10/11 (x64) build from [**GitHub Releases**](https://github.com/HANDOFLORDD/onyx/releases/latest):
+Grab the latest Windows 10/11 (x64) build from [**GitHub Releases**](https://github.com/HANDOFLORDD/rustynotch/releases/latest):
 
 1. **Windows Installer (Recommended):** Download **`RustyNotchSetup-v5.0.0-x64.exe`** → Next → Install.
    - Clean per-user install (**no admin rights required**), seamlessly upgrades existing Onyx installs.
@@ -199,8 +199,8 @@ They migrate automatically on first launch — RustyNotch copies your existing <
 Requires Windows 10/11 (x64) and [Rust](https://rustup.rs/) (stable MSVC toolchain — zero external C++ libraries or vcpkg required):
 
 ```powershell
-git clone https://github.com/HANDOFLORDD/onyx.git
-cd onyx
+git clone https://github.com/HANDOFLORDD/rustynotch.git
+cd rustynotch
 cargo build --release --locked
 .\target\release\onyx.exe
 ```
@@ -213,8 +213,8 @@ All user preferences, focus history, and caches are stored locally under `%APPDA
 
 **RustyNotch v5.0 is currently in active public beta!** We are actively testing and improving every module.
 
-- **Found a bug or weird edge case?** Open a [GitHub Issue](https://github.com/HANDOFLORDD/onyx/issues) with your Windows version and monitor setup.
-- **Have a feature idea or UX tweak?** Tell us in [Issues](https://github.com/HANDOFLORDD/onyx/issues) — community feedback shapes every release.
+- **Found a bug or weird edge case?** Open a [GitHub Issue](https://github.com/HANDOFLORDD/rustynotch/issues) with your Windows version and monitor setup.
+- **Have a feature idea or UX tweak?** Tell us in [Issues](https://github.com/HANDOFLORDD/rustynotch/issues) — community feedback shapes every release.
 - **Want to contribute?** Pull requests for fixes, polish, and new integrations are always welcome!
 - **Enjoying RustyNotch?** Drop a **⭐ Star on GitHub** to help more Windows users discover lightweight native Rust apps!
 
