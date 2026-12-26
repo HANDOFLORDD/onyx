@@ -34,6 +34,39 @@ pub struct VaultEngine {
 }
 
 impl VaultEngine {
+    /// Offline deterministic fixture for headless `--snapshot` visual rendering.
+    pub fn mock_for_snapshot() -> Self {
+        Self {
+            clips: vec![
+                ClipEntry {
+                    text: "cargo build --release --locked".to_string(),
+                    preview: "cargo build --release --locked".to_string(),
+                    time: "2m ago".to_string(),
+                    pinned: true,
+                },
+                ClipEntry {
+                    text: "https://github.com/HANDOFLORDD/onyx".to_string(),
+                    preview: "https://github.com/HANDOFLORDD/onyx".to_string(),
+                    time: "14m ago".to_string(),
+                    pinned: false,
+                },
+            ],
+            notes: vec![
+                QuickNote {
+                    text: "Polish Liquid Glass top specular rim".to_string(),
+                    done: false,
+                    created: "Today".to_string(),
+                },
+                QuickNote {
+                    text: "Ship Onyx v4.4 material themes".to_string(),
+                    done: true,
+                    created: "Today".to_string(),
+                },
+            ],
+            ignore_next_clip_text: None,
+        }
+    }
+
     pub fn new() -> Self {
         let notes = Self::load_notes();
         let mut s = Self {

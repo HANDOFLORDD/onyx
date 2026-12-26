@@ -2,6 +2,21 @@
 
 All notable changes to **Onyx** are documented here.
 
+## [4.4.0] — 2026-12-26
+
+### Three Distinct Material Worlds & Visual Craft Overhaul
+- **Liquid Glass:** Complete macOS-grade optical frosted glass architecture backed by WinRT `HostBackdropBrush`, GPU-clipped internal skylight refraction (`fill_radial_rr`), flush crystal meniscus rim, and deep sapphire glass calibration that stays crisp over dark application titlebars.
+- **Obsidian OLED:** True `#000000` OLED stealth redesign with radial Focus daily/7-day watch rings and ultra-clean hairline borders.
+- **Graphite Velvet:** Brushed cockpit hardware shell with 4 live telemetry gauge cards (`CPU`, `MEMORY`, `STORAGE`, `GPU`) and an integrated bottom quick-launch & utility dock.
+- **Unified Native Accents:** All 5 accents (*Silver, Emerald, Ice, Amber, Crimson*) natively harmonize across all 3 material worlds.
+
+### Collapsed Pill, Focus Studio & Media Upgrades
+- **Crisp Collapsed Pill Status Badges:** Upgraded the global **Mic-Muted** crimson medallion (with SF-Symbols-grade diagonal slash cutout) and **Keep Awake** amber coffee mug for razor-sharp 96 DPI legibility, automatic pill width expansion when active, and 1-click toggle directly on the collapsed pill.
+- **Focus Studio Rework:** Replaced the legacy dial with a precision scrub ruler, live end-time readout, daily goals, streaks, optional draining notch bar mode, completion chime, and theme-native 7-day Insights.
+- **Redesigned Media Audio Output Switcher:** 1-click WASAPI output device selector paired with a dedicated Studio Volume card and per-app audio mixer.
+- **Expanded Floating Shadow & Region Fix:** Refined `SetWindowRgn` margins so floating expanded shells preserve full rounded corners and drop shadows without clipping, while collapsed pills keep tight click-through boundaries.
+- **Headless Direct2D Snapshot Renderer (`--snapshot`):** Built-in offscreen GPU preview generator for deterministic 1×/2× HiDPI visual testing.
+
 ## [4.3.2] — 2026-12-24
 
 - **Browser Media Truth Verifier:** Defeats Chromium/Brave + YouTube inline hover-preview and multi-tab SMTC poisoning via Windows UI Automation (`IUIAutomation`), automatically rejecting fake hovered titles/thumbnails/LIVE badges and recovering the true YouTube channel & crisp 16:9 thumbnail via keyless `oEmbed`.

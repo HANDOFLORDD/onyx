@@ -10,30 +10,34 @@ use windows::Foundation::{IPropertyValue, PropertyValue};
 use windows::Graphics::Effects::{
     IGraphicsEffect, IGraphicsEffectSource, IGraphicsEffectSource_Impl, IGraphicsEffect_Impl,
 };
+use windows::Graphics::{IGeometrySource2D, IGeometrySource2D_Impl};
 use windows::System::DispatcherQueueController;
 use windows::UI::Composition::Desktop::DesktopWindowTarget;
 use windows::UI::Composition::{
     CompositionBorderMode, CompositionBrush, CompositionEffectBrush,
-    CompositionEffectSourceParameter, CompositionGeometricClip, CompositionRoundedRectangleGeometry,
-    Compositor, ContainerVisual, SpriteVisual,
+    CompositionEffectSourceParameter, CompositionGeometricClip, CompositionPath,
+    CompositionPathGeometry, CompositionRoundedRectangleGeometry, Compositor, ContainerVisual,
+    SpriteVisual,
 };
 use windows::Win32::Foundation::{BOOL, HWND};
 use windows::Win32::Graphics::Direct2D::Common::{
     D2D1_ALPHA_MODE_PREMULTIPLIED, D2D1_BEZIER_SEGMENT, D2D1_COLOR_F, D2D1_FIGURE_BEGIN_FILLED,
-    D2D1_FIGURE_BEGIN_HOLLOW, D2D1_FIGURE_END_CLOSED, D2D1_FIGURE_END_OPEN, D2D1_PIXEL_FORMAT,
-    D2D_POINT_2F, D2D_RECT_F, D2D_SIZE_F, D2D_SIZE_U,
+    D2D1_FIGURE_BEGIN_HOLLOW, D2D1_FIGURE_END_CLOSED, D2D1_FIGURE_END_OPEN, D2D1_FILL_MODE_WINDING,
+    D2D1_GRADIENT_STOP, D2D1_PIXEL_FORMAT, D2D_POINT_2F, D2D_RECT_F, D2D_SIZE_F, D2D_SIZE_U,
 };
 use windows::Win32::Graphics::Direct2D::{
     D2D1CreateFactory, ID2D1Bitmap, ID2D1Bitmap1, ID2D1BitmapBrush, ID2D1Device,
-    ID2D1DeviceContext, ID2D1Factory, ID2D1Factory1, ID2D1RenderTarget, ID2D1SolidColorBrush,
-    ID2D1StrokeStyle, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE, D2D1_BITMAP_BRUSH_PROPERTIES,
-    D2D1_BITMAP_INTERPOLATION_MODE_LINEAR, D2D1_BITMAP_OPTIONS_CANNOT_DRAW,
-    D2D1_BITMAP_OPTIONS_TARGET, D2D1_BITMAP_PROPERTIES, D2D1_BITMAP_PROPERTIES1,
-    D2D1_CAP_STYLE_ROUND, D2D1_DEBUG_LEVEL_NONE, D2D1_DEVICE_CONTEXT_OPTIONS_NONE,
-    D2D1_DRAW_TEXT_OPTIONS_CLIP, D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT,
-    D2D1_DRAW_TEXT_OPTIONS_NO_SNAP, D2D1_ELLIPSE, D2D1_EXTEND_MODE_CLAMP, D2D1_FACTORY_OPTIONS,
-    D2D1_FACTORY_TYPE_SINGLE_THREADED, D2D1_INTERPOLATION_MODE_HIGH_QUALITY_CUBIC,
-    D2D1_LINE_JOIN_ROUND, D2D1_ROUNDED_RECT, D2D1_STROKE_STYLE_PROPERTIES,
+    ID2D1DeviceContext, ID2D1Factory, ID2D1Factory1, ID2D1Geometry, ID2D1PathGeometry,
+    ID2D1RenderTarget, ID2D1SolidColorBrush, ID2D1StrokeStyle, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE,
+    D2D1_BITMAP_BRUSH_PROPERTIES, D2D1_BITMAP_INTERPOLATION_MODE_LINEAR,
+    D2D1_BITMAP_OPTIONS_CANNOT_DRAW, D2D1_BITMAP_OPTIONS_TARGET, D2D1_BITMAP_PROPERTIES,
+    D2D1_BITMAP_PROPERTIES1, D2D1_CAP_STYLE_ROUND, D2D1_DEBUG_LEVEL_NONE,
+    D2D1_DEVICE_CONTEXT_OPTIONS_NONE, D2D1_DRAW_TEXT_OPTIONS_CLIP,
+    D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT, D2D1_DRAW_TEXT_OPTIONS_NO_SNAP, D2D1_ELLIPSE,
+    D2D1_EXTEND_MODE_CLAMP, D2D1_FACTORY_OPTIONS, D2D1_FACTORY_TYPE_SINGLE_THREADED,
+    D2D1_GAMMA_2_2, D2D1_INTERPOLATION_MODE_HIGH_QUALITY_CUBIC,
+    D2D1_LINEAR_GRADIENT_BRUSH_PROPERTIES, D2D1_LINE_JOIN_ROUND,
+    D2D1_RADIAL_GRADIENT_BRUSH_PROPERTIES, D2D1_ROUNDED_RECT, D2D1_STROKE_STYLE_PROPERTIES,
     D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE, D2D1_UNIT_MODE_DIPS,
 };
 use windows::Win32::Graphics::Direct3D::{
@@ -43,14 +47,18 @@ use windows::Win32::Graphics::Direct3D11::{
     D3D11CreateDevice, ID3D11Device, D3D11_CREATE_DEVICE_BGRA_SUPPORT, D3D11_SDK_VERSION,
 };
 use windows::Win32::Graphics::DirectWrite::{
-    DWriteCreateFactory, IDWriteFactory, IDWriteInlineObject, IDWriteTextFormat, IDWriteTextLayout,
-    IDWriteTextLayout1, IDWriteTypography, DWRITE_FACTORY_TYPE_SHARED, DWRITE_FONT_FEATURE,
+    DWriteCreateFactory, IDWriteFactory, IDWriteFactory6, IDWriteInlineObject, IDWriteTextFormat,
+    IDWriteTextLayout, IDWriteTextLayout1, IDWriteTypography, DWRITE_FACTORY_TYPE_SHARED,
+    DWRITE_FONT_AXIS_TAG_OPTICAL_SIZE, DWRITE_FONT_AXIS_TAG_WEIGHT, DWRITE_FONT_AXIS_VALUE,
+    DWRITE_FONT_FEATURE, DWRITE_FONT_FEATURE_TAG_CASE_SENSITIVE_FORMS,
+    DWRITE_FONT_FEATURE_TAG_KERNING, DWRITE_FONT_FEATURE_TAG_LINING_FIGURES,
     DWRITE_FONT_FEATURE_TAG_TABULAR_FIGURES, DWRITE_FONT_STRETCH_NORMAL, DWRITE_FONT_STYLE_NORMAL,
-    DWRITE_FONT_WEIGHT, DWRITE_FONT_WEIGHT_BOLD, DWRITE_FONT_WEIGHT_MEDIUM,
-    DWRITE_FONT_WEIGHT_NORMAL, DWRITE_FONT_WEIGHT_SEMI_BOLD, DWRITE_PARAGRAPH_ALIGNMENT_CENTER,
+    DWRITE_FONT_WEIGHT, DWRITE_FONT_WEIGHT_BOLD,
+    DWRITE_FONT_WEIGHT_MEDIUM, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_FONT_WEIGHT_SEMI_BOLD,
+    DWRITE_FONT_WEIGHT_SEMI_LIGHT, DWRITE_PARAGRAPH_ALIGNMENT_CENTER,
     DWRITE_PARAGRAPH_ALIGNMENT_NEAR, DWRITE_PIXEL_GEOMETRY_FLAT,
     DWRITE_READING_DIRECTION_LEFT_TO_RIGHT, DWRITE_READING_DIRECTION_RIGHT_TO_LEFT,
-    DWRITE_RENDERING_MODE_NATURAL, DWRITE_RENDERING_MODE_NATURAL_SYMMETRIC, DWRITE_TEXT_ALIGNMENT,
+    DWRITE_RENDERING_MODE_NATURAL_SYMMETRIC, DWRITE_TEXT_ALIGNMENT,
     DWRITE_TEXT_ALIGNMENT_CENTER, DWRITE_TEXT_ALIGNMENT_LEADING, DWRITE_TEXT_ALIGNMENT_TRAILING,
     DWRITE_TEXT_METRICS, DWRITE_TEXT_RANGE, DWRITE_TRIMMING,
     DWRITE_TRIMMING_GRANULARITY_CHARACTER, DWRITE_WORD_WRAPPING_NO_WRAP,
@@ -68,7 +76,8 @@ use windows::Win32::System::WinRT::Composition::{
     ICompositorDesktopInterop, ICompositorInterop,
 };
 use windows::Win32::System::WinRT::Graphics::Direct2D::{
-    IGraphicsEffectD2D1Interop, IGraphicsEffectD2D1Interop_Impl, GRAPHICS_EFFECT_PROPERTY_MAPPING,
+    IGeometrySource2DInterop, IGeometrySource2DInterop_Impl, IGraphicsEffectD2D1Interop,
+    IGraphicsEffectD2D1Interop_Impl, GRAPHICS_EFFECT_PROPERTY_MAPPING,
     GRAPHICS_EFFECT_PROPERTY_MAPPING_DIRECT,
 };
 use windows::Win32::System::WinRT::{
@@ -76,7 +85,83 @@ use windows::Win32::System::WinRT::{
 };
 
 // Direct2D GaussianBlur CLSID {1feb6d69-2fe6-4ac9-8c58-1d7f93e7a6a5}
-const CLSID_D2D1_GAUSSIAN_BLUR: GUID = GUID::from_u128(0x1feb6d69_2fe6_4ac9_8c58_1d7f93e7a6a5);
+pub(crate) const CLSID_D2D1_GAUSSIAN_BLUR: GUID = GUID::from_u128(0x1feb6d69_2fe6_4ac9_8c58_1d7f93e7a6a5);
+// Direct2D Saturation CLSID {5cb2d9cf-327d-459f-a0ce-40c0b2086bf7} (Apple-style vibrancy boost!)
+pub(crate) const CLSID_D2D1_SATURATION: GUID = GUID::from_u128(0x5cb2d9cf_327d_459f_a0ce_40c0b2086bf7);
+
+/// Pure-Rust WinRT COM SaturationEffect for macOS Tahoe vibrancy boost before Gaussian backdrop blur.
+#[implement(IGraphicsEffect, IGraphicsEffectSource, IGraphicsEffectD2D1Interop)]
+struct CompositionSaturationEffect {
+    name: RefCell<HSTRING>,
+    saturation: f32,
+    source: IGraphicsEffectSource,
+}
+
+impl IGraphicsEffectSource_Impl for CompositionSaturationEffect_Impl {}
+
+impl IGraphicsEffect_Impl for CompositionSaturationEffect_Impl {
+    fn Name(&self) -> windows::core::Result<HSTRING> {
+        Ok(self.name.borrow().clone())
+    }
+    fn SetName(&self, name: &HSTRING) -> windows::core::Result<()> {
+        *self.name.borrow_mut() = name.clone();
+        Ok(())
+    }
+}
+
+impl IGraphicsEffectD2D1Interop_Impl for CompositionSaturationEffect_Impl {
+    fn GetEffectId(&self) -> windows::core::Result<GUID> {
+        Ok(CLSID_D2D1_SATURATION)
+    }
+
+    fn GetNamedPropertyMapping(
+        &self,
+        name: &PCWSTR,
+        index: *mut u32,
+        mapping: *mut GRAPHICS_EFFECT_PROPERTY_MAPPING,
+    ) -> windows::core::Result<()> {
+        let s = unsafe { name.to_string().unwrap_or_default() };
+        unsafe {
+            match s.as_str() {
+                "Saturation" => {
+                    *index = 0;
+                    *mapping = GRAPHICS_EFFECT_PROPERTY_MAPPING_DIRECT;
+                    Ok(())
+                }
+                _ => Err(windows::core::Error::from(
+                    windows::Win32::Foundation::E_INVALIDARG,
+                )),
+            }
+        }
+    }
+
+    fn GetPropertyCount(&self) -> windows::core::Result<u32> {
+        Ok(1)
+    }
+
+    fn GetProperty(&self, index: u32) -> windows::core::Result<IPropertyValue> {
+        match index {
+            0 => PropertyValue::CreateSingle(self.saturation)?.cast(),
+            _ => Err(windows::core::Error::from(
+                windows::Win32::Foundation::E_INVALIDARG,
+            )),
+        }
+    }
+
+    fn GetSource(&self, index: u32) -> windows::core::Result<IGraphicsEffectSource> {
+        if index == 0 {
+            Ok(self.source.clone())
+        } else {
+            Err(windows::core::Error::from(
+                windows::Win32::Foundation::E_INVALIDARG,
+            ))
+        }
+    }
+
+    fn GetSourceCount(&self) -> windows::core::Result<u32> {
+        Ok(1)
+    }
+}
 
 /// Minimal pure-Rust WinRT COM GaussianBlurEffect for native Windows.UI.Composition HostBackdropBlur!
 #[implement(IGraphicsEffect, IGraphicsEffectSource, IGraphicsEffectD2D1Interop)]
@@ -164,7 +249,221 @@ impl IGraphicsEffectD2D1Interop_Impl for CompositionGaussianBlurEffect_Impl {
     }
 }
 
-/// Editorial High-DPI Optical Font Hierarchy (Integer DIP sizes, >=10.5px floor, Regular 400 -> Bold 700).
+/// Pure-Rust WinRT COM IGeometrySource2D bridge so WinRT HostBackdropBrush clips cleanly
+/// to exact Bezel Notch concave ears AND Split Island dual-wing capsules in a single GPU pass!
+#[derive(Clone, Copy)]
+enum ClipShapeSpec {
+    BezelNotch {
+        x: f32,
+        y: f32,
+        w: f32,
+        h: f32,
+        bottom_r: f32,
+        ear: f32,
+    },
+    DualPill {
+        x1: f32,
+        y1: f32,
+        w1: f32,
+        h1: f32,
+        r1: f32,
+        x2: f32,
+        y2: f32,
+        w2: f32,
+        h2: f32,
+        r2: f32,
+    },
+}
+
+pub(crate) fn build_bezel_path_on_factory(
+    factory: &ID2D1Factory,
+    x: f32,
+    y: f32,
+    w: f32,
+    h: f32,
+    bottom_r: f32,
+    ear: f32,
+    inset: f32,
+    closed: bool,
+) -> windows::core::Result<ID2D1PathGeometry> {
+    let lx = x + inset;
+    let rx = (x + w - inset).max(lx + 2.0);
+    let ty = y + if closed { 0.0 } else { inset };
+    let by = (y + h - inset).max(ty + 2.0);
+    let eff_w = rx - lx;
+    let eff_h = by - ty;
+    let r = (bottom_r - inset).max(1.0).min(eff_h * 0.85).min(eff_w * 0.45);
+    let e = ear.max(0.0).min(eff_h * 0.44);
+    let k_ear = 0.60_f32;
+    let k_bot = 0.58_f32;
+    unsafe {
+        let geo = factory.CreatePathGeometry()?;
+        let sink = geo.Open()?;
+        let begin = if closed {
+            D2D1_FIGURE_BEGIN_FILLED
+        } else {
+            D2D1_FIGURE_BEGIN_HOLLOW
+        };
+        sink.BeginFigure(D2D_POINT_2F { x: lx - e, y: ty }, begin);
+        if e > 0.5 {
+            sink.AddBezier(&D2D1_BEZIER_SEGMENT {
+                point1: D2D_POINT_2F {
+                    x: lx - e * (1.0 - k_ear),
+                    y: ty,
+                },
+                point2: D2D_POINT_2F {
+                    x: lx,
+                    y: ty + e * (1.0 - k_ear),
+                },
+                point3: D2D_POINT_2F { x: lx, y: ty + e },
+            });
+        }
+        sink.AddLine(D2D_POINT_2F { x: lx, y: by - r });
+        sink.AddBezier(&D2D1_BEZIER_SEGMENT {
+            point1: D2D_POINT_2F {
+                x: lx,
+                y: by - r * (1.0 - k_bot),
+            },
+            point2: D2D_POINT_2F {
+                x: lx + r * (1.0 - k_bot),
+                y: by,
+            },
+            point3: D2D_POINT_2F { x: lx + r, y: by },
+        });
+        sink.AddLine(D2D_POINT_2F { x: rx - r, y: by });
+        sink.AddBezier(&D2D1_BEZIER_SEGMENT {
+            point1: D2D_POINT_2F {
+                x: rx - r * (1.0 - k_bot),
+                y: by,
+            },
+            point2: D2D_POINT_2F {
+                x: rx,
+                y: by - r * (1.0 - k_bot),
+            },
+            point3: D2D_POINT_2F { x: rx, y: by - r },
+        });
+        sink.AddLine(D2D_POINT_2F { x: rx, y: ty + e });
+        if e > 0.5 {
+            sink.AddBezier(&D2D1_BEZIER_SEGMENT {
+                point1: D2D_POINT_2F {
+                    x: rx,
+                    y: ty + e * (1.0 - k_ear),
+                },
+                point2: D2D_POINT_2F {
+                    x: rx + e * (1.0 - k_ear),
+                    y: ty,
+                },
+                point3: D2D_POINT_2F { x: rx + e, y: ty },
+            });
+        }
+        sink.EndFigure(if closed {
+            D2D1_FIGURE_END_CLOSED
+        } else {
+            D2D1_FIGURE_END_OPEN
+        });
+        sink.Close()?;
+        Ok(geo)
+    }
+}
+
+fn build_clip_geometry(
+    factory: &ID2D1Factory,
+    spec: ClipShapeSpec,
+) -> windows::core::Result<ID2D1Geometry> {
+    match spec {
+        ClipShapeSpec::BezelNotch {
+            x,
+            y,
+            w,
+            h,
+            bottom_r,
+            ear,
+        } => {
+            let path = build_bezel_path_on_factory(factory, x, y, w, h, bottom_r, ear, 0.0, true)?;
+            Ok(path.into())
+        }
+        ClipShapeSpec::DualPill {
+            x1,
+            y1,
+            w1,
+            h1,
+            r1,
+            x2,
+            y2,
+            w2,
+            h2,
+            r2,
+        } => unsafe {
+            let g1 = factory.CreateRoundedRectangleGeometry(&D2D1_ROUNDED_RECT {
+                rect: D2D_RECT_F {
+                    left: x1,
+                    top: y1,
+                    right: x1 + w1,
+                    bottom: y1 + h1,
+                },
+                radiusX: r1,
+                radiusY: r1,
+            })?;
+            let g2 = factory.CreateRoundedRectangleGeometry(&D2D1_ROUNDED_RECT {
+                rect: D2D_RECT_F {
+                    left: x2,
+                    top: y2,
+                    right: x2 + w2,
+                    bottom: y2 + h2,
+                },
+                radiusX: r2,
+                radiusY: r2,
+            })?;
+            let group = factory.CreateGeometryGroup(
+                D2D1_FILL_MODE_WINDING,
+                &[Some(g1.into()), Some(g2.into())],
+            )?;
+            Ok(group.into())
+        },
+    }
+}
+
+#[implement(IGeometrySource2D, IGeometrySource2DInterop)]
+struct D2dGeometrySource {
+    spec: ClipShapeSpec,
+    fallback_geo: ID2D1Geometry,
+}
+
+impl IGeometrySource2D_Impl for D2dGeometrySource_Impl {}
+
+impl IGeometrySource2DInterop_Impl for D2dGeometrySource_Impl {
+    fn GetGeometry(&self) -> windows::core::Result<ID2D1Geometry> {
+        Ok(self.fallback_geo.clone())
+    }
+
+    fn TryGetGeometryUsingFactory(
+        &self,
+        factory: Option<&ID2D1Factory>,
+    ) -> windows::core::Result<ID2D1Geometry> {
+        if let Some(f) = factory {
+            if let Ok(geo) = build_clip_geometry(f, self.spec) {
+                return Ok(geo);
+            }
+        }
+        Ok(self.fallback_geo.clone())
+    }
+}
+
+/// Helper converting up to 8 gradient stops into a stack-allocated array (ZERO heap Vec per draw!).
+#[inline]
+fn to_stack_stops(stops: &[(f32, Rgba)]) -> ([D2D1_GRADIENT_STOP; 8], usize) {
+    let mut arr = [D2D1_GRADIENT_STOP::default(); 8];
+    let n = stops.len().min(8);
+    for i in 0..n {
+        arr[i] = D2D1_GRADIENT_STOP {
+            position: stops[i].0,
+            color: stops[i].1.to_d2d(),
+        };
+    }
+    (arr, n)
+}
+
+/// Editorial High-DPI Optical Font Hierarchy (True Segoe UI Variable `[wght, opsz]` axes via IDWriteFactory6).
 #[allow(dead_code)]
 pub struct FontSet {
     pub ui_10: IDWriteTextFormat,       // Micro headers / uppercase badges (Medium 500)
@@ -177,7 +476,12 @@ pub struct FontSet {
     pub mono_10: IDWriteTextFormat,     // Micro tabular numerals (Medium 500)
     pub mono_11_semi: IDWriteTextFormat,// Compact tabular counters (SemiBold 600)
     pub mono_12_semi: IDWriteTextFormat,// Idle clock & scores (SemiBold 600)
-    pub mono_22_bold: IDWriteTextFormat,// Big focus timer & live score (Display SemiBold 600)
+    pub mono_17_bold: IDWriteTextFormat,// H:MM:SS focus chronograph (Display Bold 700)
+    pub mono_22_bold: IDWriteTextFormat,// Big focus timer & live score (Display Bold 700)
+    pub focus_hero: IDWriteTextFormat,  // Monumental geometric DIN clock (Bahnschrift Light)
+    pub focus_hero_hms: IDWriteTextFormat, // Graceful H:MM:SS DIN clock (Bahnschrift Light)
+    pub focus_metric: IDWriteTextFormat,// Editorial DIN stat numeral (Bahnschrift SemiLight)
+    pub focus_label: IDWriteTextFormat, // Crisp restrained DIN micro-label (Bahnschrift Regular)
     pub ellipsis_ui_10: Option<IDWriteInlineObject>,
     pub ellipsis_ui_11: Option<IDWriteInlineObject>,
     pub ellipsis_ui_12: Option<IDWriteInlineObject>,
@@ -187,26 +491,61 @@ pub struct FontSet {
 }
 
 impl FontSet {
-    fn create_fmt(
+    fn create_var_fmt(
         dwrite: &IDWriteFactory,
-        family: &str,
-        weight: DWRITE_FONT_WEIGHT,
+        dwrite6: Option<&IDWriteFactory6>,
+        fallback_family: &str,
+        fallback_weight: DWRITE_FONT_WEIGHT,
+        wght: f32,
+        opsz: f32,
         size: f32,
         align: DWRITE_TEXT_ALIGNMENT,
         wrap: bool,
     ) -> windows::core::Result<IDWriteTextFormat> {
-        let fam_h = HSTRING::from(family);
         let loc_h = HSTRING::from("en-US");
+        let fmt: IDWriteTextFormat = if let Some(dw6) = dwrite6 {
+            let var_fam = HSTRING::from("Segoe UI Variable");
+            let axes = [
+                DWRITE_FONT_AXIS_VALUE {
+                    axisTag: DWRITE_FONT_AXIS_TAG_WEIGHT,
+                    value: wght,
+                },
+                DWRITE_FONT_AXIS_VALUE {
+                    axisTag: DWRITE_FONT_AXIS_TAG_OPTICAL_SIZE,
+                    value: opsz,
+                },
+            ];
+            unsafe {
+                if let Ok(f3) = dw6.CreateTextFormat(&var_fam, None, &axes, size, &loc_h) {
+                    f3.cast()?
+                } else {
+                    let fam_h = HSTRING::from(fallback_family);
+                    dwrite.CreateTextFormat(
+                        &fam_h,
+                        None,
+                        fallback_weight,
+                        DWRITE_FONT_STYLE_NORMAL,
+                        DWRITE_FONT_STRETCH_NORMAL,
+                        size,
+                        &loc_h,
+                    )?
+                }
+            }
+        } else {
+            let fam_h = HSTRING::from(fallback_family);
+            unsafe {
+                dwrite.CreateTextFormat(
+                    &fam_h,
+                    None,
+                    fallback_weight,
+                    DWRITE_FONT_STYLE_NORMAL,
+                    DWRITE_FONT_STRETCH_NORMAL,
+                    size,
+                    &loc_h,
+                )?
+            }
+        };
         unsafe {
-            let fmt = dwrite.CreateTextFormat(
-                &fam_h,
-                None,
-                weight,
-                DWRITE_FONT_STYLE_NORMAL,
-                DWRITE_FONT_STRETCH_NORMAL,
-                size,
-                &loc_h,
-            )?;
             let _ = fmt.SetTextAlignment(align);
             let _ = fmt.SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
             let _ = fmt.SetWordWrapping(if wrap {
@@ -214,35 +553,49 @@ impl FontSet {
             } else {
                 DWRITE_WORD_WRAPPING_NO_WRAP
             });
-            Ok(fmt)
         }
+        Ok(fmt)
     }
 
-    /// Integer-snapped optical sizes per scale tier (eliminates blurry 9.4px fractional glyphs at 96 DPI!).
+    /// Clamped desktop optical font tiers (Compact / Standard / Spacious).
+    /// Spacious holds crisp desktop body sizes instead of lazily zooming text 115%,
+    /// freeing +36% real workspace for richer adaptive content!
     fn build(dwrite: &IDWriteFactory, tier: u8) -> windows::core::Result<Self> {
+        let dw6: Option<IDWriteFactory6> = dwrite.cast().ok();
         let ui_small = "Segoe UI Variable Small";
         let ui_text = "Segoe UI Variable Text";
         let ui_disp = "Segoe UI Variable Display";
 
-        // (s10, s11, s12, s13, s14, s22) — strictly clean pixel sizes!
-        let (s10, s11, s12, s13, s14, s22) = match tier {
-            0 => (10.5_f32, 11.0_f32, 12.0_f32, 13.0_f32, 14.0_f32, 21.0_f32), // Compact
-            1 => (11.0_f32, 12.0_f32, 13.0_f32, 14.0_f32, 15.0_f32, 24.0_f32), // Standard
-            _ => (12.0_f32, 13.0_f32, 14.0_f32, 15.0_f32, 17.0_f32, 27.0_f32), // Spacious
+        // (s10, s11, s12, s13, s14, s17, s22) — crisp optical hierarchy with real separation!
+        let (s10, s11, s12, s13, s14, s17, s22) = match tier {
+            0 => (9.5_f32, 11.0_f32, 11.5_f32, 12.5_f32, 13.5_f32, 16.0_f32, 20.0_f32), // Compact
+            1 => (10.0_f32, 11.5_f32, 12.5_f32, 13.5_f32, 14.5_f32, 18.0_f32, 23.0_f32), // Standard
+            _ => (10.5_f32, 12.0_f32, 13.0_f32, 14.0_f32, 15.5_f32, 19.0_f32, 24.5_f32), // Spacious
+        };
+        // Unified Segoe UI Variable Display Focus & Telemetry metrics (kills Bahnschrift clash & 10px clipping!)
+        let (f_hero, f_hms, f_metric, f_lbl) = match tier {
+            0 => (34.0_f32, 27.0_f32, 18.0_f32, 9.5_f32),  // Compact
+            1 => (39.0_f32, 31.0_f32, 20.5_f32, 10.0_f32), // Standard
+            _ => (44.0_f32, 35.0_f32, 23.0_f32, 10.5_f32), // Spacious
         };
 
-        let ui_10 = Self::create_fmt(dwrite, ui_small, DWRITE_FONT_WEIGHT_SEMI_BOLD, s10, DWRITE_TEXT_ALIGNMENT_LEADING, false)?;
-        let ui_11_reg = Self::create_fmt(dwrite, ui_text, DWRITE_FONT_WEIGHT_NORMAL, s11, DWRITE_TEXT_ALIGNMENT_LEADING, false)?;
-        let ui_11 = Self::create_fmt(dwrite, ui_text, DWRITE_FONT_WEIGHT_MEDIUM, s11, DWRITE_TEXT_ALIGNMENT_LEADING, false)?;
-        let ui_12_reg = Self::create_fmt(dwrite, ui_text, DWRITE_FONT_WEIGHT_NORMAL, s12, DWRITE_TEXT_ALIGNMENT_LEADING, false)?;
-        let ui_12 = Self::create_fmt(dwrite, ui_text, DWRITE_FONT_WEIGHT_SEMI_BOLD, s12, DWRITE_TEXT_ALIGNMENT_LEADING, false)?;
-        let ui_13_semi = Self::create_fmt(dwrite, ui_text, DWRITE_FONT_WEIGHT_SEMI_BOLD, s13, DWRITE_TEXT_ALIGNMENT_LEADING, false)?;
-        let ui_14_bold = Self::create_fmt(dwrite, ui_disp, DWRITE_FONT_WEIGHT_SEMI_BOLD, s14, DWRITE_TEXT_ALIGNMENT_LEADING, false)?;
+        let ui_10 = Self::create_var_fmt(dwrite, dw6.as_ref(), ui_small, DWRITE_FONT_WEIGHT_SEMI_BOLD, 560.0, 9.0, s10, DWRITE_TEXT_ALIGNMENT_LEADING, false)?;
+        let ui_11_reg = Self::create_var_fmt(dwrite, dw6.as_ref(), ui_text, DWRITE_FONT_WEIGHT_NORMAL, 410.0, 11.0, s11, DWRITE_TEXT_ALIGNMENT_LEADING, false)?;
+        let ui_11 = Self::create_var_fmt(dwrite, dw6.as_ref(), ui_text, DWRITE_FONT_WEIGHT_MEDIUM, 525.0, 11.5, s11, DWRITE_TEXT_ALIGNMENT_LEADING, false)?;
+        let ui_12_reg = Self::create_var_fmt(dwrite, dw6.as_ref(), ui_text, DWRITE_FONT_WEIGHT_NORMAL, 410.0, 12.0, s12, DWRITE_TEXT_ALIGNMENT_LEADING, false)?;
+        let ui_12 = Self::create_var_fmt(dwrite, dw6.as_ref(), ui_text, DWRITE_FONT_WEIGHT_SEMI_BOLD, 590.0, 13.5, s12, DWRITE_TEXT_ALIGNMENT_LEADING, false)?;
+        let ui_13_semi = Self::create_var_fmt(dwrite, dw6.as_ref(), ui_text, DWRITE_FONT_WEIGHT_SEMI_BOLD, 600.0, 15.0, s13, DWRITE_TEXT_ALIGNMENT_LEADING, false)?;
+        let ui_14_bold = Self::create_var_fmt(dwrite, dw6.as_ref(), ui_disp, DWRITE_FONT_WEIGHT_SEMI_BOLD, 620.0, 26.0, s14, DWRITE_TEXT_ALIGNMENT_LEADING, false)?;
 
-        let mono_10 = Self::create_fmt(dwrite, ui_small, DWRITE_FONT_WEIGHT_MEDIUM, s10, DWRITE_TEXT_ALIGNMENT_LEADING, false)?;
-        let mono_11_semi = Self::create_fmt(dwrite, ui_text, DWRITE_FONT_WEIGHT_SEMI_BOLD, s11, DWRITE_TEXT_ALIGNMENT_LEADING, false)?;
-        let mono_12_semi = Self::create_fmt(dwrite, ui_text, DWRITE_FONT_WEIGHT_SEMI_BOLD, s12, DWRITE_TEXT_ALIGNMENT_LEADING, false)?;
-        let mono_22_bold = Self::create_fmt(dwrite, ui_disp, DWRITE_FONT_WEIGHT_BOLD, s22, DWRITE_TEXT_ALIGNMENT_LEADING, false)?;
+        let mono_10 = Self::create_var_fmt(dwrite, dw6.as_ref(), ui_small, DWRITE_FONT_WEIGHT_MEDIUM, 520.0, 9.5, s10, DWRITE_TEXT_ALIGNMENT_LEADING, false)?;
+        let mono_11_semi = Self::create_var_fmt(dwrite, dw6.as_ref(), ui_text, DWRITE_FONT_WEIGHT_SEMI_BOLD, 585.0, 12.0, s11, DWRITE_TEXT_ALIGNMENT_LEADING, false)?;
+        let mono_12_semi = Self::create_var_fmt(dwrite, dw6.as_ref(), ui_text, DWRITE_FONT_WEIGHT_SEMI_BOLD, 595.0, 14.0, s12, DWRITE_TEXT_ALIGNMENT_LEADING, false)?;
+        let mono_17_bold = Self::create_var_fmt(dwrite, dw6.as_ref(), ui_disp, DWRITE_FONT_WEIGHT_BOLD, 650.0, 28.0, s17, DWRITE_TEXT_ALIGNMENT_LEADING, false)?;
+        let mono_22_bold = Self::create_var_fmt(dwrite, dw6.as_ref(), ui_disp, DWRITE_FONT_WEIGHT_BOLD, 660.0, 34.0, s22, DWRITE_TEXT_ALIGNMENT_LEADING, false)?;
+        let focus_hero = Self::create_var_fmt(dwrite, dw6.as_ref(), ui_disp, DWRITE_FONT_WEIGHT_SEMI_LIGHT, 340.0, 36.0, f_hero, DWRITE_TEXT_ALIGNMENT_LEADING, false)?;
+        let focus_hero_hms = Self::create_var_fmt(dwrite, dw6.as_ref(), ui_disp, DWRITE_FONT_WEIGHT_SEMI_LIGHT, 350.0, 32.0, f_hms, DWRITE_TEXT_ALIGNMENT_LEADING, false)?;
+        let focus_metric = Self::create_var_fmt(dwrite, dw6.as_ref(), ui_disp, DWRITE_FONT_WEIGHT_SEMI_BOLD, 590.0, 26.0, f_metric, DWRITE_TEXT_ALIGNMENT_LEADING, false)?;
+        let focus_label = Self::create_var_fmt(dwrite, dw6.as_ref(), ui_small, DWRITE_FONT_WEIGHT_SEMI_BOLD, 575.0, 9.0, f_lbl, DWRITE_TEXT_ALIGNMENT_LEADING, false)?;
 
         let ellipsis_ui_10 = unsafe { dwrite.CreateEllipsisTrimmingSign(&ui_10).ok() };
         let ellipsis_ui_11 = unsafe { dwrite.CreateEllipsisTrimmingSign(&ui_11).ok() };
@@ -262,7 +615,12 @@ impl FontSet {
             mono_10,
             mono_11_semi,
             mono_12_semi,
+            mono_17_bold,
             mono_22_bold,
+            focus_hero,
+            focus_hero_hms,
+            focus_metric,
+            focus_label,
             ellipsis_ui_10,
             ellipsis_ui_11,
             ellipsis_ui_12,
@@ -281,7 +639,7 @@ pub struct FontAtlas {
 }
 
 impl FontAtlas {
-    fn new(dwrite: &IDWriteFactory) -> windows::core::Result<Self> {
+    pub(crate) fn new(dwrite: &IDWriteFactory) -> windows::core::Result<Self> {
         let compact = FontSet::build(dwrite, 0)?;
         let standard = FontSet::build(dwrite, 1)?;
         let spacious = FontSet::build(dwrite, 2)?;
@@ -293,6 +651,18 @@ impl FontAtlas {
                     parameter: 1,
                 })
                 .ok()?;
+                let _ = t.AddFontFeature(DWRITE_FONT_FEATURE {
+                    nameTag: DWRITE_FONT_FEATURE_TAG_LINING_FIGURES,
+                    parameter: 1,
+                });
+                let _ = t.AddFontFeature(DWRITE_FONT_FEATURE {
+                    nameTag: DWRITE_FONT_FEATURE_TAG_CASE_SENSITIVE_FORMS,
+                    parameter: 1,
+                });
+                let _ = t.AddFontFeature(DWRITE_FONT_FEATURE {
+                    nameTag: DWRITE_FONT_FEATURE_TAG_KERNING,
+                    parameter: 1,
+                });
                 Some(t)
             })
         };
@@ -332,12 +702,15 @@ struct GpuBackend {
     dwrite: IDWriteFactory,
     fonts: FontAtlas,
 
-    // Windows.UI.Composition tree (real GPU Liquid Glass blur + rounded clip)
+    // Windows.UI.Composition tree (real GPU Liquid Glass blur + rounded/concave/dual-wing clip)
     _target: DesktopWindowTarget,
     _root: ContainerVisual,
     glass_visual: SpriteVisual,
     glass_clip_geom: CompositionRoundedRectangleGeometry,
-    _glass_clip: CompositionGeometricClip,
+    glass_path_geom: CompositionPathGeometry,
+    glass_clip: CompositionGeometricClip,
+    glass_using_path: bool,
+    last_glass_clip: (bool, u8, i32, i32, i32, i32, i32, i32, i32, i32, i32, i32),
     glass_blur_ready: bool,
     glass_backdrop_ready: bool,
     driver_label: &'static str,
@@ -506,23 +879,16 @@ impl GpuCompositor {
             let round_stroke =
                 ID2D1Factory::CreateStrokeStyle(&d2d_factory, &stroke_props, None).ok();
 
-            // DirectWrite Razor-Sharp QD-OLED Calibration:
-            // At 96–120 DPI (e.g. 1440p @ 100%), DWRITE_RENDERING_MODE_NATURAL snaps horizontal stems cleanly
-            // onto physical pixel rows (eliminating the 2px vertical blur from NATURAL_SYMMETRIC!),
-            // while gamma=2.05 + enhancedContrast=0.42 delivers crisp white-on-black strokes with ZERO halation!
+            // Dark-Mode High-DPI Symmetric Grayscale DirectWrite Calibration:
+            // gamma=2.05 + enhancedContrast=0.48 produces crisp, dense white-on-dark stems on OLED & Glass!
             let dwrite: IDWriteFactory = DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED)?;
             d2d_ctx.SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE);
-            let render_mode = if self.dpi >= 144.0 {
-                DWRITE_RENDERING_MODE_NATURAL_SYMMETRIC
-            } else {
-                DWRITE_RENDERING_MODE_NATURAL
-            };
             if let Ok(params) = dwrite.CreateCustomRenderingParams(
                 2.05,
-                0.42,
+                0.48,
                 0.0,
                 DWRITE_PIXEL_GEOMETRY_FLAT,
-                render_mode,
+                DWRITE_RENDERING_MODE_NATURAL_SYMMETRIC,
             ) {
                 d2d_ctx.SetTextRenderingParams(&params);
             }
@@ -545,6 +911,7 @@ impl GpuCompositor {
             })?;
             glass_visual.SetBorderMode(CompositionBorderMode::Soft)?;
             let glass_clip_geom = compositor.CreateRoundedRectangleGeometry()?;
+            let glass_path_geom = compositor.CreatePathGeometry()?;
             let glass_clip = compositor.CreateGeometricClipWithGeometry(&glass_clip_geom)?;
             glass_visual.SetClip(&glass_clip)?;
 
@@ -552,11 +919,13 @@ impl GpuCompositor {
             let mut glass_backdrop_ready = false;
             if let Ok(backdrop_brush) = compositor.CreateHostBackdropBrush() {
                 glass_backdrop_ready = true;
-                if let Ok(blur_brush) = Self::build_gpu_blur_brush(
-                    &compositor,
-                    &backdrop_brush.cast::<CompositionBrush>()?,
-                    26.0,
-                ) {
+                let base_brush: CompositionBrush = backdrop_brush.cast()?;
+                // Sapphire HUD Satin macOS Dock glass: vivid 2.15x vibrancy -> silky 15.5px Gaussian blur
+                // (keeps unmistakable live macOS glass radiance even on neutral Silver/White accent!)
+                if let Ok(vib_brush) = Self::build_gpu_vibrancy_blur_brush(&compositor, &base_brush, 2.15, 15.5) {
+                    let _ = glass_visual.SetBrush(&vib_brush);
+                    glass_blur_ready = true;
+                } else if let Ok(blur_brush) = Self::build_gpu_blur_brush(&compositor, &base_brush, 15.5) {
                     let _ = glass_visual.SetBrush(&blur_brush);
                     glass_blur_ready = true;
                 } else {
@@ -592,7 +961,10 @@ impl GpuCompositor {
                 _root: root,
                 glass_visual,
                 glass_clip_geom,
-                _glass_clip: glass_clip,
+                glass_path_geom,
+                glass_clip,
+                glass_using_path: false,
+                last_glass_clip: (false, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0),
                 glass_blur_ready,
                 glass_backdrop_ready,
                 driver_label,
@@ -614,6 +986,31 @@ impl GpuCompositor {
             });
         }
         Ok(())
+    }
+
+    fn build_gpu_vibrancy_blur_brush(
+        compositor: &Compositor,
+        backdrop: &CompositionBrush,
+        saturation: f32,
+        sigma: f32,
+    ) -> windows::core::Result<CompositionEffectBrush> {
+        let param = CompositionEffectSourceParameter::Create(&HSTRING::from("backdrop"))?;
+        let sat_effect: IGraphicsEffectSource = CompositionSaturationEffect {
+            name: RefCell::new(HSTRING::from("OnyxLiquidGlassVibrancy")),
+            saturation,
+            source: param.cast()?,
+        }
+        .into();
+        let blur_effect: IGraphicsEffect = CompositionGaussianBlurEffect {
+            name: RefCell::new(HSTRING::from("OnyxLiquidGlassBlur")),
+            blur_sigma: sigma,
+            source: sat_effect,
+        }
+        .into();
+        let factory = compositor.CreateEffectFactory(&blur_effect)?;
+        let brush = factory.CreateBrush()?;
+        brush.SetSourceParameter(&HSTRING::from("backdrop"), backdrop)?;
+        Ok(brush)
     }
 
     fn build_gpu_blur_brush(
@@ -648,28 +1045,111 @@ impl GpuCompositor {
     pub fn update_glass_backdrop(
         &mut self,
         enabled: bool,
+        is_bezel: bool,
+        ear_dip: f32,
         x_dip: f32,
         y_dip: f32,
         w_dip: f32,
         h_dip: f32,
         radius_dip: f32,
+        split_wing: Option<(f32, f32, f32, f32, f32)>,
     ) {
-        let Some(ref b) = self.backend else { return };
+        let Some(ref mut b) = self.backend else { return };
         let scale = (b.dpi / 96.0).max(1.0);
-        if enabled && w_dip > 4.0 && h_dip > 4.0 {
-            let inset = 0.5_f32;
-            let _ = b.glass_clip_geom.SetOffset(Vector2 {
-                X: (x_dip + inset) * scale,
-                Y: (y_dip + inset) * scale,
-            });
-            let _ = b.glass_clip_geom.SetSize(Vector2 {
-                X: (w_dip - inset * 2.0).max(1.0) * scale,
-                Y: (h_dip - inset * 2.0).max(1.0) * scale,
-            });
-            let _ = b.glass_clip_geom.SetCornerRadius(Vector2 {
-                X: (radius_dip - inset).max(1.0) * scale,
-                Y: (radius_dip - inset).max(1.0) * scale,
-            });
+        let active = enabled && w_dip > 4.0 && h_dip > 4.0;
+        let mode: u8 = if !active {
+            0
+        } else if is_bezel {
+            2
+        } else if split_wing.is_some() {
+            3
+        } else {
+            1
+        };
+        let (wx, wy, ww, wh, wr) = split_wing.unwrap_or((0.0, 0.0, 0.0, 0.0, 0.0));
+        let key = if active {
+            (
+                true,
+                mode,
+                (x_dip * 2.0).round() as i32,
+                (y_dip * 2.0).round() as i32,
+                (w_dip * 2.0).round() as i32,
+                (h_dip * 2.0).round() as i32,
+                (radius_dip * 2.0).round() as i32,
+                (ear_dip * 2.0).round() as i32,
+                (wx * 2.0).round() as i32,
+                (wy * 2.0).round() as i32,
+                (ww * 2.0).round() as i32,
+                (wh * 2.0).round() as i32,
+            )
+        } else {
+            (false, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0)
+        };
+        if b.last_glass_clip == key {
+            return;
+        }
+        b.last_glass_clip = key;
+        if active {
+            let mut applied_path = false;
+            if mode == 2 || mode == 3 {
+                let spec = if mode == 2 {
+                    ClipShapeSpec::BezelNotch {
+                        x: x_dip * scale,
+                        y: y_dip * scale,
+                        w: w_dip * scale,
+                        h: h_dip * scale,
+                        bottom_r: radius_dip * scale,
+                        ear: ear_dip * scale,
+                    }
+                } else {
+                    let inset = 0.5_f32;
+                    ClipShapeSpec::DualPill {
+                        x1: (x_dip + inset) * scale,
+                        y1: (y_dip + inset) * scale,
+                        w1: (w_dip - inset * 2.0).max(1.0) * scale,
+                        h1: (h_dip - inset * 2.0).max(1.0) * scale,
+                        r1: (radius_dip - inset).max(1.0) * scale,
+                        x2: (wx + inset) * scale,
+                        y2: (wy + inset) * scale,
+                        w2: (ww - inset * 2.0).max(1.0) * scale,
+                        h2: (wh - inset * 2.0).max(1.0) * scale,
+                        r2: (wr - inset).max(1.0) * scale,
+                    }
+                };
+                let d2d_base: ID2D1Factory = b.d2d_factory.clone().into();
+                if let Ok(fallback_geo) = build_clip_geometry(&d2d_base, spec) {
+                    let src: IGeometrySource2D = D2dGeometrySource { spec, fallback_geo }.into();
+                    if let Ok(cpath) = CompositionPath::Create(&src) {
+                        if b.glass_path_geom.SetPath(&cpath).is_ok() {
+                            if !b.glass_using_path {
+                                let _ = b.glass_clip.SetGeometry(&b.glass_path_geom);
+                                b.glass_using_path = true;
+                            }
+                            applied_path = true;
+                        }
+                    }
+                }
+            }
+            if !applied_path {
+                let inset = 0.5_f32;
+                let top_ext = if is_bezel { radius_dip } else { 0.0 };
+                let _ = b.glass_clip_geom.SetOffset(Vector2 {
+                    X: (x_dip + inset) * scale,
+                    Y: (y_dip - top_ext + if is_bezel { 0.0 } else { inset }) * scale,
+                });
+                let _ = b.glass_clip_geom.SetSize(Vector2 {
+                    X: (w_dip - inset * 2.0).max(1.0) * scale,
+                    Y: (h_dip + top_ext - if is_bezel { inset } else { inset * 2.0 }).max(1.0) * scale,
+                });
+                let _ = b.glass_clip_geom.SetCornerRadius(Vector2 {
+                    X: (radius_dip - inset).max(1.0) * scale,
+                    Y: (radius_dip - inset).max(1.0) * scale,
+                });
+                if b.glass_using_path {
+                    let _ = b.glass_clip.SetGeometry(&b.glass_clip_geom);
+                    b.glass_using_path = false;
+                }
+            }
             let _ = b.glass_visual.SetOpacity(1.0);
         } else {
             let _ = b.glass_visual.SetOpacity(0.0);
@@ -937,24 +1417,37 @@ impl<'a> DrawCanvas<'a> {
         }
     }
 
-    /// Auto half-pixel-aligned rounded border — eliminates blurry 2px double-lines on 1px strokes!
+    /// Pixel-snapped rounded border — aligns edges to physical pixels & insets radius by `stroke_w * 0.5` so strokes stay razor-sharp at 96 DPI!
     pub fn stroke_rr(&self, x: f32, y: f32, w: f32, h: f32, r: f32, stroke_w: f32, color: Rgba) {
         if color.a <= 0.001 || w <= 0.0 || h <= 0.0 || stroke_w <= 0.0 {
             return;
         }
-        let (left, top, right, bottom) = if stroke_w <= 1.25 && !self.is_morphing {
-            let l = self.snap_half_px(x);
-            let t = self.snap_half_px(y);
-            let r_edge = (self.snap_px(x + w) - 0.5 / self.dpi_scale).max(l + 0.5);
-            let b_edge = (self.snap_px(y + h) - 0.5 / self.dpi_scale).max(t + 0.5);
-            (l, t, r_edge, b_edge)
+        let half = stroke_w * 0.5;
+        let (left, top, right, bottom, rad) = if !self.is_morphing {
+            let px_l = self.snap_px(x);
+            let px_t = self.snap_px(y);
+            let px_r = self.snap_px(x + w);
+            let px_b = self.snap_px(y + h);
+            (
+                px_l + half,
+                px_t + half,
+                (px_r - half).max(px_l + half + 0.5),
+                (px_b - half).max(px_t + half + 0.5),
+                (r - half).max(0.5),
+            )
         } else {
-            (x, y, x + w, y + h)
+            (
+                x + half,
+                y + half,
+                (x + w - half).max(x + half + 0.5),
+                (y + h - half).max(y + half + 0.5),
+                (r - half).max(0.5),
+            )
         };
         let rr = D2D1_ROUNDED_RECT {
             rect: D2D_RECT_F { left, top, right, bottom },
-            radiusX: r,
-            radiusY: r,
+            radiusX: rad,
+            radiusY: rad,
         };
         unsafe {
             self.brush.SetColor(&color.to_d2d());
@@ -962,95 +1455,564 @@ impl<'a> DrawCanvas<'a> {
         }
     }
 
-    /// Hardware-notch silhouette flush to top bezel (`y = 0`) with smooth concave top shoulders & rounded bottom corners!
+    /// Zero-RAM horizontal linear gradient rounded fill (brushed aluminum sheen, fading optical glass strips).
+    pub fn fill_linear_rr_horiz(
+        &self,
+        x: f32,
+        y: f32,
+        w: f32,
+        h: f32,
+        r: f32,
+        stops: &[(f32, Rgba)],
+    ) {
+        if w <= 0.0 || h <= 0.0 || stops.len() < 2 {
+            return;
+        }
+        let sx = self.snap_px(x);
+        let sy = self.snap_px(y);
+        let sw = self.snap_px(w).max(1.0);
+        let sh = self.snap_px(h).max(1.0);
+        let (stop_buf, stop_n) = to_stack_stops(stops);
+        let props = D2D1_LINEAR_GRADIENT_BRUSH_PROPERTIES {
+            startPoint: D2D_POINT_2F { x: sx, y: sy },
+            endPoint: D2D_POINT_2F { x: sx + sw, y: sy },
+        };
+        let rr = D2D1_ROUNDED_RECT {
+            rect: D2D_RECT_F {
+                left: sx,
+                top: sy,
+                right: sx + sw,
+                bottom: sy + sh,
+            },
+            radiusX: r,
+            radiusY: r,
+        };
+        unsafe {
+            if let Ok(sc) = ID2D1RenderTarget::CreateGradientStopCollection(
+                self.ctx,
+                &stop_buf[..stop_n],
+                D2D1_GAMMA_2_2,
+                D2D1_EXTEND_MODE_CLAMP,
+            ) {
+                if let Ok(lb) = ID2D1RenderTarget::CreateLinearGradientBrush(
+                    self.ctx,
+                    &props,
+                    None,
+                    &sc,
+                ) {
+                    self.ctx.FillRoundedRectangle(&rr, &lb);
+                }
+            }
+        }
+    }
+
+    /// Zero-RAM fading horizontal hairline (0% alpha at ends -> peak color in middle — macOS Liquid Glass divider).
+    pub fn draw_fading_hline(&self, x: f32, y: f32, w: f32, stroke_w: f32, color: Rgba) {
+        if w <= 4.0 || color.a <= 0.002 || stroke_w <= 0.0 {
+            return;
+        }
+        let sy = if stroke_w <= 1.25 && !self.is_morphing {
+            self.snap_half_px(y)
+        } else {
+            y
+        };
+        let sx = self.snap_px(x);
+        let sw = self.snap_px(w).max(1.0);
+        let stops = [
+            D2D1_GRADIENT_STOP {
+                position: 0.0,
+                color: color.with_alpha(0.0).to_d2d(),
+            },
+            D2D1_GRADIENT_STOP {
+                position: 0.16,
+                color: color.to_d2d(),
+            },
+            D2D1_GRADIENT_STOP {
+                position: 0.84,
+                color: color.to_d2d(),
+            },
+            D2D1_GRADIENT_STOP {
+                position: 1.0,
+                color: color.with_alpha(0.0).to_d2d(),
+            },
+        ];
+        let props = D2D1_LINEAR_GRADIENT_BRUSH_PROPERTIES {
+            startPoint: D2D_POINT_2F { x: sx, y: sy },
+            endPoint: D2D_POINT_2F { x: sx + sw, y: sy },
+        };
+        unsafe {
+            if let Ok(sc) = ID2D1RenderTarget::CreateGradientStopCollection(
+                self.ctx,
+                &stops,
+                D2D1_GAMMA_2_2,
+                D2D1_EXTEND_MODE_CLAMP,
+            ) {
+                if let Ok(lb) = ID2D1RenderTarget::CreateLinearGradientBrush(
+                    self.ctx,
+                    &props,
+                    None,
+                    &sc,
+                ) {
+                    self.ctx.DrawLine(
+                        D2D_POINT_2F { x: sx, y: sy },
+                        D2D_POINT_2F { x: sx + sw, y: sy },
+                        &lb,
+                        stroke_w,
+                        None,
+                    );
+                }
+            }
+        }
+    }
+
+    /// Zero-RAM precision corner registration brackets (`⌜ ⌝ ⌞ ⌟`) for CNC / Synth Console cards & deck.
+    #[allow(dead_code)]
+    pub fn draw_corner_brackets(
+        &self,
+        x: f32,
+        y: f32,
+        w: f32,
+        h: f32,
+        arm: f32,
+        inset: f32,
+        stroke_w: f32,
+        color: Rgba,
+    ) {
+        if color.a <= 0.002 || w <= arm * 2.5 || h <= arm * 2.5 {
+            return;
+        }
+        let l = x + inset;
+        let t = y + inset;
+        let r = x + w - inset;
+        let b = y + h - inset;
+        // Top-left
+        self.draw_line(l, t, l + arm, t, stroke_w, color);
+        self.draw_line(l, t, l, t + arm, stroke_w, color);
+        // Top-right
+        self.draw_line(r - arm, t, r, t, stroke_w, color);
+        self.draw_line(r, t, r, t + arm, stroke_w, color);
+        // Bottom-left
+        self.draw_line(l, b, l + arm, b, stroke_w, color);
+        self.draw_line(l, b - arm, l, b, stroke_w, color);
+        // Bottom-right
+        self.draw_line(r - arm, b, r, b, stroke_w, color);
+        self.draw_line(r, b - arm, r, b, stroke_w, color);
+    }
+
+    /// Zero-RAM 24-segment tactical radial LED ring (Graphite Synth Console telemetry gauges).
+    pub fn draw_segmented_ring(
+        &self,
+        cx: f32,
+        cy: f32,
+        r: f32,
+        segments: usize,
+        pct: f32,
+        stroke_w: f32,
+        lit_col: Rgba,
+        unlit_col: Rgba,
+        glow_col: Rgba,
+    ) {
+        if segments == 0 || r <= 2.0 {
+            return;
+        }
+        let step = std::f32::consts::TAU / segments as f32;
+        let gap = step * 0.34;
+        let seg_sweep = (step - gap).max(0.04);
+        let start0 = -std::f32::consts::FRAC_PI_2;
+        let frac = (pct / 100.0).clamp(0.0, 1.0);
+        let lit_f = frac * segments as f32;
+        let lit_full = lit_f.floor() as usize;
+        let lit_part = lit_f - lit_full as f32;
+
+        for i in 0..segments {
+            let a0 = start0 + i as f32 * step + gap * 0.5;
+            let a1 = a0 + seg_sweep;
+            let x0 = cx + r * a0.cos();
+            let y0 = cy + r * a0.sin();
+            let x1 = cx + r * a1.cos();
+            let y1 = cy + r * a1.sin();
+            if i < lit_full {
+                if glow_col.a > 0.004 {
+                    self.draw_line(x0, y0, x1, y1, stroke_w + 2.2, glow_col);
+                }
+                self.draw_line(x0, y0, x1, y1, stroke_w, lit_col);
+            } else if i == lit_full && lit_part > 0.12 {
+                let col = unlit_col.mix(lit_col, lit_part.clamp(0.25, 1.0));
+                self.draw_line(x0, y0, x1, y1, stroke_w, col);
+            } else {
+                self.draw_line(x0, y0, x1, y1, stroke_w, unlit_col);
+            }
+        }
+    }
+
+    /// Zero-RAM Teenage Engineering / Braun machined studio faceplate micro-dot matrix (Graphite Console).
+    #[allow(dead_code)]
+    pub fn draw_dot_matrix(
+        &self,
+        x: f32,
+        y: f32,
+        w: f32,
+        h: f32,
+        step: f32,
+        dot_r: f32,
+        dark_col: Rgba,
+        hi_col: Rgba,
+    ) {
+        if step < 4.0 || w <= step || h <= step {
+            return;
+        }
+        let cols = ((w - step) / step).floor() as i32;
+        let rows = ((h - step) / step).floor() as i32;
+        if cols <= 0 || rows <= 0 {
+            return;
+        }
+        let x0 = x + (w - cols as f32 * step) * 0.5;
+        let y0 = y + (h - rows as f32 * step) * 0.5;
+        unsafe {
+            if hi_col.a > 0.002 {
+                self.brush.SetColor(&hi_col.to_d2d());
+                for r_i in 0..=rows {
+                    let py = y0 + r_i as f32 * step + 0.8;
+                    for c_i in 0..=cols {
+                        let px = x0 + c_i as f32 * step;
+                        let el = D2D1_ELLIPSE {
+                            point: D2D_POINT_2F { x: px, y: py },
+                            radiusX: dot_r,
+                            radiusY: dot_r,
+                        };
+                        self.ctx.FillEllipse(&el, self.brush);
+                    }
+                }
+            }
+            if dark_col.a > 0.002 {
+                self.brush.SetColor(&dark_col.to_d2d());
+                for r_i in 0..=rows {
+                    let py = y0 + r_i as f32 * step;
+                    for c_i in 0..=cols {
+                        let px = x0 + c_i as f32 * step;
+                        let el = D2D1_ELLIPSE {
+                            point: D2D_POINT_2F { x: px, y: py },
+                            radiusX: dot_r,
+                            radiusY: dot_r,
+                        };
+                        self.ctx.FillEllipse(&el, self.brush);
+                    }
+                }
+            }
+        }
+    }
+
+    /// Zero-RAM transient Direct2D linear gradient rounded fill (optical glass, brushed metal, recessed bays).
+    pub fn fill_linear_rr(
+        &self,
+        x: f32,
+        y: f32,
+        w: f32,
+        h: f32,
+        r: f32,
+        diagonal: bool,
+        stops: &[(f32, Rgba)],
+    ) {
+        if w <= 0.0 || h <= 0.0 || stops.len() < 2 {
+            return;
+        }
+        let sx = self.snap_px(x);
+        let sy = self.snap_px(y);
+        let sw = self.snap_px(w).max(1.0);
+        let sh = self.snap_px(h).max(1.0);
+        let (stop_buf, stop_n) = to_stack_stops(stops);
+        let props = D2D1_LINEAR_GRADIENT_BRUSH_PROPERTIES {
+            startPoint: D2D_POINT_2F { x: sx, y: sy },
+            endPoint: if diagonal {
+                D2D_POINT_2F { x: sx + sw, y: sy + sh }
+            } else {
+                D2D_POINT_2F { x: sx, y: sy + sh }
+            },
+        };
+        let rr = D2D1_ROUNDED_RECT {
+            rect: D2D_RECT_F {
+                left: sx,
+                top: sy,
+                right: sx + sw,
+                bottom: sy + sh,
+            },
+            radiusX: r,
+            radiusY: r,
+        };
+        unsafe {
+            if let Ok(sc) = ID2D1RenderTarget::CreateGradientStopCollection(
+                self.ctx,
+                &stop_buf[..stop_n],
+                D2D1_GAMMA_2_2,
+                D2D1_EXTEND_MODE_CLAMP,
+            ) {
+                if let Ok(lb) = ID2D1RenderTarget::CreateLinearGradientBrush(
+                    self.ctx,
+                    &props,
+                    None,
+                    &sc,
+                ) {
+                    self.ctx.FillRoundedRectangle(&rr, &lb);
+                }
+            }
+        }
+    }
+
+    /// Zero-RAM pixel-snapped linear gradient rounded border (macOS 3-stop Fresnel lens rim & machined metallic chamfers).
+    pub fn stroke_linear_rr(
+        &self,
+        x: f32,
+        y: f32,
+        w: f32,
+        h: f32,
+        r: f32,
+        stroke_w: f32,
+        diagonal: bool,
+        stops: &[(f32, Rgba)],
+    ) {
+        if w <= 0.0 || h <= 0.0 || stroke_w <= 0.0 || stops.len() < 2 {
+            return;
+        }
+        let half = stroke_w * 0.5;
+        let (left, top, right, bottom, rad) = if !self.is_morphing {
+            let px_l = self.snap_px(x);
+            let px_t = self.snap_px(y);
+            let px_r = self.snap_px(x + w);
+            let px_b = self.snap_px(y + h);
+            (
+                px_l + half,
+                px_t + half,
+                (px_r - half).max(px_l + half + 0.5),
+                (px_b - half).max(px_t + half + 0.5),
+                (r - half).max(0.5),
+            )
+        } else {
+            (
+                x + half,
+                y + half,
+                (x + w - half).max(x + half + 0.5),
+                (y + h - half).max(y + half + 0.5),
+                (r - half).max(0.5),
+            )
+        };
+        let (stop_buf, stop_n) = to_stack_stops(stops);
+        let props = D2D1_LINEAR_GRADIENT_BRUSH_PROPERTIES {
+            startPoint: D2D_POINT_2F { x: left, y: top },
+            endPoint: if diagonal {
+                D2D_POINT_2F { x: right, y: bottom }
+            } else {
+                D2D_POINT_2F { x: left, y: bottom }
+            },
+        };
+        let rr = D2D1_ROUNDED_RECT {
+            rect: D2D_RECT_F { left, top, right, bottom },
+            radiusX: rad,
+            radiusY: rad,
+        };
+        unsafe {
+            if let Ok(sc) = ID2D1RenderTarget::CreateGradientStopCollection(
+                self.ctx,
+                &stop_buf[..stop_n],
+                D2D1_GAMMA_2_2,
+                D2D1_EXTEND_MODE_CLAMP,
+            ) {
+                if let Ok(lb) = ID2D1RenderTarget::CreateLinearGradientBrush(
+                    self.ctx,
+                    &props,
+                    None,
+                    &sc,
+                ) {
+                    self.ctx.DrawRoundedRectangle(&rr, &lb, stroke_w, None);
+                }
+            }
+        }
+    }
+
+    /// Vertical/diagonal linear-gradient fill for hardware Bezel Notch silhouette (squircle concave shoulders).
+    pub fn fill_linear_bezel_notch(
+        &self,
+        x: f32,
+        y: f32,
+        w: f32,
+        h: f32,
+        bottom_r: f32,
+        ear: f32,
+        diagonal: bool,
+        stops: &[(f32, Rgba)],
+    ) {
+        if w <= 4.0 || h <= 4.0 || stops.len() < 2 {
+            return;
+        }
+        let d2d_base: ID2D1Factory = self.factory.clone().into();
+        let Ok(geo) = build_bezel_path_on_factory(&d2d_base, x, y, w, h, bottom_r, ear, 0.0, true)
+        else {
+            return;
+        };
+        let e = ear.max(0.0).min(h * 0.44);
+        let (stop_buf, stop_n) = to_stack_stops(stops);
+        let props = D2D1_LINEAR_GRADIENT_BRUSH_PROPERTIES {
+            startPoint: D2D_POINT_2F { x: x - e, y },
+            endPoint: if diagonal {
+                D2D_POINT_2F { x: x + w + e, y: y + h }
+            } else {
+                D2D_POINT_2F { x: x - e, y: y + h }
+            },
+        };
+        unsafe {
+            if let Ok(sc) = ID2D1RenderTarget::CreateGradientStopCollection(
+                self.ctx,
+                &stop_buf[..stop_n],
+                D2D1_GAMMA_2_2,
+                D2D1_EXTEND_MODE_CLAMP,
+            ) {
+                if let Ok(lb) = ID2D1RenderTarget::CreateLinearGradientBrush(
+                    self.ctx,
+                    &props,
+                    None,
+                    &sc,
+                ) {
+                    self.ctx.FillGeometry(&geo, &lb, None);
+                }
+            }
+        }
+    }
+
+    /// Horizontal linear-gradient fill for Bezel Notch (lets Graphite brushed titanium light-sweep flow uninterrupted through concave ears!).
+    pub fn fill_linear_bezel_notch_horiz(
+        &self,
+        x: f32,
+        y: f32,
+        w: f32,
+        h: f32,
+        bottom_r: f32,
+        ear: f32,
+        stops: &[(f32, Rgba)],
+    ) {
+        if w <= 4.0 || h <= 4.0 || stops.len() < 2 {
+            return;
+        }
+        let d2d_base: ID2D1Factory = self.factory.clone().into();
+        let Ok(geo) = build_bezel_path_on_factory(&d2d_base, x, y, w, h, bottom_r, ear, 0.0, true)
+        else {
+            return;
+        };
+        let e = ear.max(0.0).min(h * 0.44);
+        let (stop_buf, stop_n) = to_stack_stops(stops);
+        let props = D2D1_LINEAR_GRADIENT_BRUSH_PROPERTIES {
+            startPoint: D2D_POINT_2F { x: x - e, y },
+            endPoint: D2D_POINT_2F { x: x + w + e, y },
+        };
+        unsafe {
+            if let Ok(sc) = ID2D1RenderTarget::CreateGradientStopCollection(
+                self.ctx,
+                &stop_buf[..stop_n],
+                D2D1_GAMMA_2_2,
+                D2D1_EXTEND_MODE_CLAMP,
+            ) {
+                if let Ok(lb) = ID2D1RenderTarget::CreateLinearGradientBrush(
+                    self.ctx,
+                    &props,
+                    None,
+                    &sc,
+                ) {
+                    self.ctx.FillGeometry(&geo, &lb, None);
+                }
+            }
+        }
+    }
+
+    /// Hardware-notch silhouette flush to top bezel (`y = 0`) with smooth squircle concave top shoulders & rounded bottom corners!
     pub fn fill_bezel_notch(&self, x: f32, y: f32, w: f32, h: f32, bottom_r: f32, ear: f32, color: Rgba) {
         if color.a <= 0.001 || w <= 4.0 || h <= 4.0 {
             return;
         }
-        let r = bottom_r.min(h * 0.85).min(w * 0.45);
-        let e = ear.min(10.0).min(h * 0.35);
-        let k = 0.5522848_f32;
+        let d2d_base: ID2D1Factory = self.factory.clone().into();
+        let Ok(geo) = build_bezel_path_on_factory(&d2d_base, x, y, w, h, bottom_r, ear, 0.0, true)
+        else {
+            return;
+        };
         unsafe {
-            let Ok(geo) = self.factory.CreatePathGeometry() else { return };
-            let Ok(sink) = geo.Open() else { return };
-            // Start at left outer ear along top bezel (y)
-            sink.BeginFigure(D2D_POINT_2F { x: x - e, y }, D2D1_FIGURE_BEGIN_FILLED);
-            // Concave left shoulder curving down to left vertical wall (x, y + e)
-            sink.AddBezier(&D2D1_BEZIER_SEGMENT {
-                point1: D2D_POINT_2F { x: x - e * (1.0 - k), y },
-                point2: D2D_POINT_2F { x, y: y + e * (1.0 - k) },
-                point3: D2D_POINT_2F { x, y: y + e },
-            });
-            // Left vertical wall down to bottom-left curve
-            sink.AddLine(D2D_POINT_2F { x, y: y + h - r });
-            // Bottom-left convex corner
-            sink.AddBezier(&D2D1_BEZIER_SEGMENT {
-                point1: D2D_POINT_2F { x, y: y + h - r * (1.0 - k) },
-                point2: D2D_POINT_2F { x: x + r * (1.0 - k), y: y + h },
-                point3: D2D_POINT_2F { x: x + r, y: y + h },
-            });
-            // Bottom edge
-            sink.AddLine(D2D_POINT_2F { x: x + w - r, y: y + h });
-            // Bottom-right convex corner
-            sink.AddBezier(&D2D1_BEZIER_SEGMENT {
-                point1: D2D_POINT_2F { x: x + w - r * (1.0 - k), y: y + h },
-                point2: D2D_POINT_2F { x: x + w, y: y + h - r * (1.0 - k) },
-                point3: D2D_POINT_2F { x: x + w, y: y + h - r },
-            });
-            // Right vertical wall up to right ear
-            sink.AddLine(D2D_POINT_2F { x: x + w, y: y + e });
-            // Concave right shoulder curving out to top bezel (x + w + e, y)
-            sink.AddBezier(&D2D1_BEZIER_SEGMENT {
-                point1: D2D_POINT_2F { x: x + w, y: y + e * (1.0 - k) },
-                point2: D2D_POINT_2F { x: x + w + e * (1.0 - k), y },
-                point3: D2D_POINT_2F { x: x + w + e, y },
-            });
-            sink.EndFigure(D2D1_FIGURE_END_CLOSED);
-            let _ = sink.Close();
             self.brush.SetColor(&color.to_d2d());
             self.ctx.FillGeometry(&geo, self.brush, None);
         }
     }
 
+    #[allow(dead_code)]
     pub fn stroke_bezel_notch(&self, x: f32, y: f32, w: f32, h: f32, bottom_r: f32, ear: f32, stroke_w: f32, color: Rgba) {
         if color.a <= 0.001 || w <= 4.0 || h <= 4.0 || stroke_w <= 0.0 {
             return;
         }
-        let r = bottom_r.min(h * 0.85).min(w * 0.45);
-        let e = ear.min(10.0).min(h * 0.35);
-        let k = 0.5522848_f32;
+        let d2d_base: ID2D1Factory = self.factory.clone().into();
+        let Ok(geo) = build_bezel_path_on_factory(
+            &d2d_base,
+            x,
+            y,
+            w,
+            h,
+            bottom_r,
+            ear,
+            stroke_w * 0.5,
+            false,
+        ) else {
+            return;
+        };
         unsafe {
-            let Ok(geo) = self.factory.CreatePathGeometry() else { return };
-            let Ok(sink) = geo.Open() else { return };
-            // Open U-shaped rim (no top edge line since it merges into top bezel!)
-            sink.BeginFigure(D2D_POINT_2F { x: x - e, y }, D2D1_FIGURE_BEGIN_HOLLOW);
-            sink.AddBezier(&D2D1_BEZIER_SEGMENT {
-                point1: D2D_POINT_2F { x: x - e * (1.0 - k), y },
-                point2: D2D_POINT_2F { x, y: y + e * (1.0 - k) },
-                point3: D2D_POINT_2F { x, y: y + e },
-            });
-            sink.AddLine(D2D_POINT_2F { x, y: y + h - r });
-            sink.AddBezier(&D2D1_BEZIER_SEGMENT {
-                point1: D2D_POINT_2F { x, y: y + h - r * (1.0 - k) },
-                point2: D2D_POINT_2F { x: x + r * (1.0 - k), y: y + h },
-                point3: D2D_POINT_2F { x: x + r, y: y + h },
-            });
-            sink.AddLine(D2D_POINT_2F { x: x + w - r, y: y + h });
-            sink.AddBezier(&D2D1_BEZIER_SEGMENT {
-                point1: D2D_POINT_2F { x: x + w - r * (1.0 - k), y: y + h },
-                point2: D2D_POINT_2F { x: x + w, y: y + h - r * (1.0 - k) },
-                point3: D2D_POINT_2F { x: x + w, y: y + h - r },
-            });
-            sink.AddLine(D2D_POINT_2F { x: x + w, y: y + e });
-            sink.AddBezier(&D2D1_BEZIER_SEGMENT {
-                point1: D2D_POINT_2F { x: x + w, y: y + e * (1.0 - k) },
-                point2: D2D_POINT_2F { x: x + w + e * (1.0 - k), y },
-                point3: D2D_POINT_2F { x: x + w + e, y },
-            });
-            sink.EndFigure(D2D1_FIGURE_END_OPEN);
-            let _ = sink.Close();
             self.brush.SetColor(&color.to_d2d());
             self.ctx.DrawGeometry(&geo, self.brush, stroke_w, self.round_stroke);
+        }
+    }
+
+    /// Inset gradient-lit open U-shaped rim for Bezel Notch (never clips at `y=0` or `y+h` even at 2.0px Crisp!).
+    pub fn stroke_linear_bezel_notch(
+        &self,
+        x: f32,
+        y: f32,
+        w: f32,
+        h: f32,
+        bottom_r: f32,
+        ear: f32,
+        stroke_w: f32,
+        diagonal: bool,
+        stops: &[(f32, Rgba)],
+    ) {
+        if w <= 4.0 || h <= 4.0 || stroke_w <= 0.0 || stops.len() < 2 {
+            return;
+        }
+        let d2d_base: ID2D1Factory = self.factory.clone().into();
+        let Ok(geo) = build_bezel_path_on_factory(
+            &d2d_base,
+            x,
+            y,
+            w,
+            h,
+            bottom_r,
+            ear,
+            stroke_w * 0.5,
+            false,
+        ) else {
+            return;
+        };
+        let e = ear.max(0.0).min(h * 0.44);
+        let (stop_buf, stop_n) = to_stack_stops(stops);
+        let props = D2D1_LINEAR_GRADIENT_BRUSH_PROPERTIES {
+            startPoint: D2D_POINT_2F { x: x - e, y },
+            endPoint: if diagonal {
+                D2D_POINT_2F { x: x + w + e, y: y + h }
+            } else {
+                D2D_POINT_2F { x: x - e, y: y + h }
+            },
+        };
+        unsafe {
+            if let Ok(sc) = ID2D1RenderTarget::CreateGradientStopCollection(
+                self.ctx,
+                &stop_buf[..stop_n],
+                D2D1_GAMMA_2_2,
+                D2D1_EXTEND_MODE_CLAMP,
+            ) {
+                if let Ok(lb) = self.ctx.CreateLinearGradientBrush(&props, None, &sc) {
+                    self.ctx.DrawGeometry(&geo, &lb, stroke_w, self.round_stroke);
+                }
+            }
         }
     }
 
@@ -1066,6 +2028,145 @@ impl<'a> DrawCanvas<'a> {
         unsafe {
             self.brush.SetColor(&color.to_d2d());
             self.ctx.FillEllipse(&el, self.brush);
+        }
+    }
+
+    /// Zero-RAM-footprint transient Direct2D radial gradient disc (recessed watch face & ambient glow).
+    pub fn fill_radial_circle(&self, cx: f32, cy: f32, r: f32, center_col: Rgba, edge_col: Rgba) {
+        if (center_col.a <= 0.001 && edge_col.a <= 0.001) || r <= 0.5 {
+            return;
+        }
+        let stops = [
+            D2D1_GRADIENT_STOP {
+                position: 0.0,
+                color: center_col.to_d2d(),
+            },
+            D2D1_GRADIENT_STOP {
+                position: 1.0,
+                color: edge_col.to_d2d(),
+            },
+        ];
+        let props = D2D1_RADIAL_GRADIENT_BRUSH_PROPERTIES {
+            center: D2D_POINT_2F { x: cx, y: cy },
+            gradientOriginOffset: D2D_POINT_2F { x: 0.0, y: 0.0 },
+            radiusX: r,
+            radiusY: r,
+        };
+        let el = D2D1_ELLIPSE {
+            point: D2D_POINT_2F { x: cx, y: cy },
+            radiusX: r,
+            radiusY: r,
+        };
+        unsafe {
+            if let Ok(sc) = ID2D1RenderTarget::CreateGradientStopCollection(
+                self.ctx,
+                &stops,
+                D2D1_GAMMA_2_2,
+                D2D1_EXTEND_MODE_CLAMP,
+            ) {
+                if let Ok(rb) = self.ctx.CreateRadialGradientBrush(&props, None, &sc) {
+                    self.ctx.FillEllipse(&el, &rb);
+                }
+            }
+        }
+    }
+
+    /// Zero-PushLayer radial glow strictly clipped by GPU to a rounded rectangle (ZERO square corner bleed!).
+    pub fn fill_radial_rr(
+        &self,
+        x: f32,
+        y: f32,
+        w: f32,
+        h: f32,
+        corner_r: f32,
+        cx: f32,
+        cy: f32,
+        glow_r: f32,
+        center_col: Rgba,
+        edge_col: Rgba,
+    ) {
+        if (center_col.a <= 0.001 && edge_col.a <= 0.001) || w <= 1.0 || h <= 1.0 || glow_r <= 0.5 {
+            return;
+        }
+        let stops = [
+            D2D1_GRADIENT_STOP {
+                position: 0.0,
+                color: center_col.to_d2d(),
+            },
+            D2D1_GRADIENT_STOP {
+                position: 1.0,
+                color: edge_col.to_d2d(),
+            },
+        ];
+        let props = D2D1_RADIAL_GRADIENT_BRUSH_PROPERTIES {
+            center: D2D_POINT_2F { x: cx, y: cy },
+            gradientOriginOffset: D2D_POINT_2F { x: 0.0, y: 0.0 },
+            radiusX: glow_r,
+            radiusY: glow_r,
+        };
+        let sx = self.snap_px(x);
+        let sy = self.snap_px(y);
+        let sw = self.snap_px(w).max(1.0);
+        let sh = self.snap_px(h).max(1.0);
+        let rr = D2D1_ROUNDED_RECT {
+            rect: D2D_RECT_F {
+                left: sx,
+                top: sy,
+                right: sx + sw,
+                bottom: sy + sh,
+            },
+            radiusX: corner_r,
+            radiusY: corner_r,
+        };
+        unsafe {
+            if let Ok(sc) = ID2D1RenderTarget::CreateGradientStopCollection(
+                self.ctx,
+                &stops,
+                D2D1_GAMMA_2_2,
+                D2D1_EXTEND_MODE_CLAMP,
+            ) {
+                if let Ok(rb) = self.ctx.CreateRadialGradientBrush(&props, None, &sc) {
+                    self.ctx.FillRoundedRectangle(&rr, &rb);
+                }
+            }
+        }
+    }
+
+    pub fn draw_dashed_line(
+        &self,
+        x0: f32,
+        y0: f32,
+        x1: f32,
+        y1: f32,
+        dash: f32,
+        gap: f32,
+        stroke_w: f32,
+        color: Rgba,
+    ) {
+        if color.a <= 0.001 || dash <= 0.5 {
+            return;
+        }
+        let dx = x1 - x0;
+        let dy = y1 - y0;
+        let dist = dx.hypot(dy);
+        if dist < 0.5 {
+            return;
+        }
+        let ux = dx / dist;
+        let uy = dy / dist;
+        let step = (dash + gap.max(0.5)).max(1.0);
+        let mut t = 0.0_f32;
+        while t < dist {
+            let t_end = (t + dash).min(dist);
+            self.draw_line(
+                x0 + ux * t,
+                y0 + uy * t,
+                x0 + ux * t_end,
+                y0 + uy * t_end,
+                stroke_w,
+                color,
+            );
+            t += step;
         }
     }
 
@@ -1162,9 +2263,9 @@ impl<'a> DrawCanvas<'a> {
         if color.a <= 0.001 || r <= 0.5 || sweep_rad.abs() < 0.01 {
             return;
         }
-        let segments = ((sweep_rad.abs() / std::f32::consts::TAU) * 40.0)
+        let segments = ((sweep_rad.abs() / std::f32::consts::TAU) * 64.0)
             .ceil()
-            .clamp(6.0, 36.0) as usize;
+            .clamp(8.0, 64.0) as usize;
         unsafe {
             let Ok(geo) = self.factory.CreatePathGeometry() else { return };
             let Ok(sink) = geo.Open() else { return };
@@ -1427,7 +2528,8 @@ impl<'a> DrawCanvas<'a> {
         }
     }
 
-    /// Editorial uppercase micro-label with subtle `+0.45px` letter-spacing (Linear / Apple HIG polish!).
+    /// Editorial tracked text (positive tracking for eyebrows, negative tracking for Display hero clocks!)
+    /// Applies BiDi, tabular/case/kerning typography, and symmetric leading/trailing spacing so centered labels stay dead-center!
     pub fn draw_tracked_label(
         &self,
         text: &str,
@@ -1453,13 +2555,28 @@ impl<'a> DrawCanvas<'a> {
             let Ok(layout) = self.dwrite.CreateTextLayout(&wide, fmt, sw, sh) else {
                 return;
             };
+            let _ = layout.SetReadingDirection(if Self::is_rtl_text(text) {
+                DWRITE_READING_DIRECTION_RIGHT_TO_LEFT
+            } else {
+                DWRITE_READING_DIRECTION_LEFT_TO_RIGHT
+            });
             let _ = layout.SetTextAlignment(align);
             let _ = layout.SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
-            if tracking_px.abs() > 0.01 {
+            if let Some(ref typo) = self.fonts.tabular_typo {
+                let _ = layout.SetTypography(
+                    typo,
+                    DWRITE_TEXT_RANGE {
+                        startPosition: 0,
+                        length: wide.len() as u32,
+                    },
+                );
+            }
+            if tracking_px.abs() > 0.01 && wide.len() > 1 {
                 if let Ok(layout1) = layout.cast::<IDWriteTextLayout1>() {
+                    let half = tracking_px * 0.5;
                     let _ = layout1.SetCharacterSpacing(
-                        0.0,
-                        tracking_px,
+                        half,
+                        half,
                         0.0,
                         DWRITE_TEXT_RANGE {
                             startPosition: 0,
@@ -1488,7 +2605,7 @@ impl<'a> DrawCanvas<'a> {
         }
     }
 
-    /// Clean multi-line wrapped text with clip & optional ellipsis (fixes clipped empty states & 2-line video titles!).
+    /// Clean multi-line wrapped text with clip, tabular/kerning typography & optional ellipsis.
     pub fn draw_text_wrapped(
         &self,
         text: &str,
@@ -1526,6 +2643,15 @@ impl<'a> DrawCanvas<'a> {
             } else {
                 DWRITE_READING_DIRECTION_LEFT_TO_RIGHT
             });
+            if let Some(ref typo) = self.fonts.tabular_typo {
+                let _ = layout.SetTypography(
+                    typo,
+                    DWRITE_TEXT_RANGE {
+                        startPosition: 0,
+                        length: wide.len() as u32,
+                    },
+                );
+            }
             if let Some(sign) = ellipsis {
                 let trim = DWRITE_TRIMMING {
                     granularity: DWRITE_TRIMMING_GRANULARITY_CHARACTER,
@@ -1581,6 +2707,34 @@ impl<'a> DrawCanvas<'a> {
     pub fn pop_clip(&self) {
         unsafe {
             self.ctx.PopAxisAlignedClip();
+        }
+    }
+
+    pub fn set_scale_about(&self, pivot_x: f32, pivot_y: f32, sx: f32, sy: f32) {
+        let m = Matrix3x2 {
+            M11: sx,
+            M12: 0.0,
+            M21: 0.0,
+            M22: sy,
+            M31: pivot_x - pivot_x * sx,
+            M32: pivot_y - pivot_y * sy,
+        };
+        unsafe {
+            self.ctx.SetTransform(&m);
+        }
+    }
+
+    pub fn reset_transform(&self) {
+        let id = Matrix3x2 {
+            M11: 1.0,
+            M12: 0.0,
+            M21: 0.0,
+            M22: 1.0,
+            M31: 0.0,
+            M32: 0.0,
+        };
+        unsafe {
+            self.ctx.SetTransform(&id);
         }
     }
 

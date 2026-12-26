@@ -9,6 +9,7 @@ mod gaming;
 mod icons;
 mod media;
 mod shelf;
+mod snapshot;
 mod sport;
 mod system;
 mod theme;
@@ -17,7 +18,10 @@ mod vault;
 
 use crate::audio::AudioEngine;
 use crate::compositor::GpuCompositor;
-use crate::config::{IdleStyle, NotchScale, OnyxConfig, QuickAppSlot, TabId, ThemeId};
+use crate::config::{
+    bezel_ear_radius, IdleStyle, NotchScale, OnyxConfig, QuickAppSlot, SplitWingMode, TabId,
+    ThemeId,
+};
 use crate::focus::{FocusEngine, FocusMode};
 use crate::gaming::{detect_foreground_context, trim_working_set};
 use crate::icons::IconBuffer;
@@ -30,7 +34,8 @@ use crate::system::{
 };
 use crate::theme::ThemePalette;
 use crate::ui::{
-    compute_tab_layout, compute_tab_rect, mixer_visible_rows, render_notch_frame, HitTarget,
+    clips_visible_rows, compute_split_wing_width, compute_tab_rect, compute_tab_rects,
+    mixer_visible_rows, notes_visible_rows, render_notch_frame, shelf_grid, HitTarget,
     NotchVisualMode, Rect, UiAction, UiFrameInput,
 };
 use crate::vault::VaultEngine;
@@ -43,8 +48,9 @@ use windows::core::{w, PCWSTR};
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, WPARAM};
 use windows::Win32::Graphics::Dwm::DwmFlush;
 use windows::Win32::Graphics::Gdi::{
-    CreateRoundRectRgn, DeleteObject, GetMonitorInfoW, MonitorFromPoint, ScreenToClient,
-    SetWindowRgn, MONITORINFO, MONITOR_DEFAULTTOPRIMARY,
+    CombineRgn, CreateEllipticRgn, CreateRectRgn, CreateRoundRectRgn, DeleteObject,
+    GetMonitorInfoW, MonitorFromPoint, ScreenToClient, SetWindowRgn, MONITORINFO,
+    MONITOR_DEFAULTTOPRIMARY, RGN_AND, RGN_DIFF, RGN_OR,
 };
 use windows::Win32::System::DataExchange::{
     AddClipboardFormatListener, RemoveClipboardFormatListener,
@@ -113,10 +119,11 @@ impl Spring {
         let x0 = self.val - self.target;
         let v0 = self.vel;
 
-        if x0.abs() < eps_x && v0.abs() < eps_v {
+        if x0.abs() <= eps_x && v0.abs() <= eps_v {
+            let changed = x0 != 0.0 || v0 != 0.0;
             self.val = self.target;
             self.vel = 0.0;
-            return false;
+            return changed;
         }
 
         if zeta >= 0.999 {
@@ -139,13 +146,11 @@ impl Spring {
             self.vel = nv;
         }
 
-        if (self.val - self.target).abs() < eps_x && self.vel.abs() < eps_v {
+        if (self.val - self.target).abs() <= eps_x && self.vel.abs() <= eps_v {
             self.val = self.target;
             self.vel = 0.0;
-            false
-        } else {
-            true
         }
+        true
     }
 
     fn is_active(&self, eps_x: f32, eps_v: f32) -> bool {
@@ -211,11 +216,19 @@ struct App {
     w_spring: Spring,
     h_spring: Spring,
     exp_spring: Spring,
+    wing_w_spring: Spring,
+    size_morphing: bool,
+    size_grace_until: Option<Instant>,
     tab_ind_x: Spring,
     tab_ind_w: Spring,
     tab_ind_init: bool,
     tab_trans: Spring,
     tab_dir: f32,
+    focus_wheel_spring: Spring,
+    sys_ring_springs: [Spring; 4], // [cpu, ram, disk, gpu] smooth 0..100 radial dial springs
+    focus_pulse_phase: f32,
+    focus_finish_wave_at: Option<Instant>,
+    focus_selected_day: Option<usize>,
     active_tab: TabId,
     media_mixer_open: bool,
     mixer_scroll: usize,
@@ -229,19 +242,22 @@ struct App {
     leave_since: Option<Instant>,
     hover_timer_active: bool,
     fast_timer_active: bool,
-    last_rgn: (i32, i32, i32, i32, i32),
+    last_rgn: (bool, i32, i32, i32, i32, i32, i32, i32, i32),
     boot_at: Instant,
     did_boot_trim: bool,
     collapsed_since: Option<Instant>,
     did_idle_trim: bool,
     vol_osd_until: Option<Instant>,
     dragging_vol: Option<Rect>,
+    dragging_vol_dial: Option<(f32, f32, f32)>,
     dragging_app_vol: Option<(String, Rect)>,
     dragging_seek: Option<Rect>,
-    dragging_focus_wheel: Option<(f32, f32)>,
+    dragging_focus_wheel: Option<Rect>,
     tab_drag: Option<TabDragState>,
     pending_shelf_drag: Option<(usize, (f32, f32))>,
     last_session_poll: Instant,
+    last_wing_wheel_at: Instant,
+    last_sys_data_version: u64,
     eq_phase: f32,
     oled_shift_x: f32,
     last_oled_shift: Instant,
@@ -249,6 +265,7 @@ struct App {
 
     hits: Vec<HitTarget>,
     notch_rect: Rect,
+    split_wing_rect: Option<Rect>,
     last_frame: Instant,
     last_clock_tick: i64,
     dirty: bool,
@@ -319,6 +336,7 @@ impl App {
             }
         }
         let focus = FocusEngine::new();
+        let initial_focus_frac = focus.wheel_fraction();
         let vault = VaultEngine::new();
 
         let first_tab = cfg
@@ -368,11 +386,19 @@ impl App {
             w_spring: Spring::new(112.0),
             h_spring: Spring::new(28.0),
             exp_spring: Spring::new(0.0),
+            wing_w_spring: Spring::new(68.0),
+            size_morphing: false,
+            size_grace_until: None,
             tab_ind_x: Spring::new(0.0),
             tab_ind_w: Spring::new(54.0),
             tab_ind_init: false,
             tab_trans: Spring::new(0.0),
             tab_dir: 1.0,
+            focus_wheel_spring: Spring::new(initial_focus_frac),
+            sys_ring_springs: [Spring::new(0.0); 4],
+            focus_pulse_phase: 0.0,
+            focus_finish_wave_at: None,
+            focus_selected_day: None,
             active_tab: first_tab,
             media_mixer_open: false,
             mixer_scroll: 0,
@@ -386,25 +412,29 @@ impl App {
             leave_since: None,
             hover_timer_active: false,
             fast_timer_active: false,
-            last_rgn: (0, 0, 0, 0, 0),
+            last_rgn: (false, 0, 0, 0, 0, 0, 0, 0, 0),
             boot_at: Instant::now(),
             did_boot_trim: false,
             collapsed_since: Some(Instant::now()),
             did_idle_trim: false,
             vol_osd_until: None,
             dragging_vol: None,
+            dragging_vol_dial: None,
             dragging_app_vol: None,
             dragging_seek: None,
             dragging_focus_wheel: None,
             tab_drag: None,
             pending_shelf_drag: None,
             last_session_poll: Instant::now(),
+            last_wing_wheel_at: Instant::now() - Duration::from_secs(1),
+            last_sys_data_version: 0,
             eq_phase: 0.0,
             oled_shift_x: 0.0,
             last_oled_shift: Instant::now(),
             toast: None,
-            hits: Vec::with_capacity(80),
+            hits: Vec::with_capacity(96),
             notch_rect: Rect::new((CANVAS_W_DIP - 112.0) * 0.5, 6.0, 112.0, 28.0),
+            split_wing_rect: None,
             last_frame: Instant::now(),
             last_clock_tick: chrono::Local::now().timestamp() / 60,
             dirty: true,
@@ -414,7 +444,7 @@ impl App {
 
         let (blur_ok, backdrop_ok, drv) = app.gpu.blur_status();
         let log_line = format!(
-            "Onyx V4.1 started | dpi={:.0} | d3d={} + D2D1 + DirectWrite-NATURAL | glass_blur={} backdrop={} | audio_out='{}' (vbcable={}) | theme={:?} | shape={:?} | idle={:?} | sport='{}' ({})\n",
+            "Onyx started | dpi={:.0} | d3d={} + D2D1 + DirectWrite-NATURAL | glass_blur={} backdrop={} | audio_out='{}' (vbcable={}) | theme={:?} | shape={:?} | idle={:?} | sport='{}' ({})\n",
             app.dpi,
             drv,
             blur_ok,
@@ -446,9 +476,20 @@ impl App {
         }
     }
 
+    fn focus_finish_wave_t(&self) -> Option<f32> {
+        let t0 = self.focus_finish_wave_at?;
+        let elapsed = t0.elapsed().as_secs_f32();
+        if elapsed < 2.8 {
+            Some((elapsed / 2.8).clamp(0.0, 1.0))
+        } else {
+            None
+        }
+    }
+
     fn sync_fast_timer(&mut self) {
         let want = !self.in_gaming_zero_mode
             && (self.needs_fast_eq()
+                || self.focus_finish_wave_t().is_some()
                 || (self.expanded && self.active_tab == TabId::Media && self.media_mixer_open)
                 || self.shelf.is_drag_hovering());
         if want == self.fast_timer_active {
@@ -465,37 +506,145 @@ impl App {
         }
     }
 
-    /// Clips the HWND's kernel window region cleanly to the exact visible pill (or Split Island bounds).
-    /// Avoids churning `CreateRoundRectRgn` on every intermediate 360Hz frame — updates on morph start & settle!
-    fn sync_window_region(&mut self, nx: f32, ny: f32, w: f32, h: f32, radius: f32, exp: f32, morphing: bool) {
-        if morphing && !self.expanded && self.last_rgn != (0, 0, 0, 0, 0) {
+    fn split_wing_active(&self, mode: NotchVisualMode) -> bool {
+        self.cfg.corner_style.is_split_dual()
+            && !matches!(mode, NotchVisualMode::DropZone | NotchVisualMode::VolumeOsd)
+            && !(mode == NotchVisualMode::Idle && self.cfg.idle_style == IdleStyle::MinimalBar)
+    }
+
+    /// Clips the HWND's kernel window region strictly to the exact visible pill, exact concave
+    /// Bezel Notch ears (never slicing off shoulders!), and detached Split Island right wing.
+    fn sync_window_region(
+        &mut self,
+        nx: f32,
+        ny: f32,
+        w: f32,
+        h: f32,
+        radius: f32,
+        ear: f32,
+        split_wing: Option<Rect>,
+        morphing: bool,
+    ) {
+        let zero_rgn = (false, 0, 0, 0, 0, 0, 0, 0, 0);
+        if morphing && self.expanded && self.last_rgn != zero_rgn {
             return;
         }
         let scale = (self.dpi / 96.0).max(1.0);
-        // When Split Island is collapsed, include the satellite bubble on the right (+38 DIP)
-        let split_extra = if exp < 0.15 && self.cfg.corner_style.is_split_dual() && !matches!(self.current_mode(), NotchVisualMode::DropZone | NotchVisualMode::VolumeOsd) {
-            38.0
-        } else {
-            0.0
-        };
-        let ear_extra = if self.cfg.corner_style.is_bezel_merged() { 10.0 } else { 0.0 };
-        let pad_x = (if exp > 0.08 { 4.0 } else { 2.0 }) + ear_extra;
-        let pad_b = if exp > 0.08 { 6.0 } else { 4.0 };
-        let l = ((nx - pad_x) * scale).floor().max(0.0) as i32;
-        let t = 0i32;
-        let r = ((nx + w + pad_x + split_extra) * scale).ceil() as i32 + 1;
-        let b = ((ny + h + pad_b) * scale).ceil() as i32 + 1;
-        let ell = (((radius + 4.0) * 2.0 * scale).round() as i32).max(2);
+        let is_bezel = self.cfg.corner_style.is_bezel_merged();
 
-        let key = (l, t, r, b, ell);
+        // Give expanded shells generous shadow/AA clearance so 1-bit GDI SetWindowRgn NEVER
+        // stair-steps Direct2D's anti-aliased rounded corners or slices off the floating shadow,
+        // while keeping collapsed pills tight (+2px) so surrounding app clicks pass straight through!
+        let (pad_x, pad_t, pad_b) = if self.expanded && !is_bezel {
+            (5.0_f32, 3.0_f32, 7.0_f32)
+        } else if !is_bezel {
+            (2.0_f32, 2.0_f32, 3.0_f32)
+        } else {
+            (2.0_f32, 0.0_f32, 4.0_f32)
+        };
+
+        let l = ((nx - pad_x) * scale).floor().max(0.0) as i32;
+        let t = if is_bezel {
+            0i32
+        } else {
+            ((ny - pad_t) * scale).floor().max(0.0) as i32
+        };
+        let r = ((nx + w + pad_x) * scale).ceil() as i32;
+        let b = ((ny + h + pad_b) * scale).ceil() as i32;
+        let ell = (((radius + pad_x) * 2.0 * scale).round() as i32).max(2);
+        let e_px = if is_bezel {
+            ((ear + 2.0) * scale).ceil() as i32
+        } else {
+            0
+        };
+
+        let (sat_l, sat_r) = if let Some(wr) = split_wing {
+            let sl = ((wr.x - 1.0) * scale).floor().max(0.0) as i32;
+            let sr = ((wr.x + wr.w + 1.0) * scale).ceil() as i32;
+            (sl, sr)
+        } else {
+            (0, 0)
+        };
+
+        let key = (is_bezel, l, t, r, b, ell, e_px, sat_l, sat_r);
         if key == self.last_rgn {
             return;
+        }
+
+        if morphing && !self.expanded && self.last_rgn != zero_rgn && self.last_rgn.0 == is_bezel {
+            let (_, pl, _, pr, pb, _, _, psl, psr) = self.last_rgn;
+            let max_delta = (l - pl)
+                .abs()
+                .max((r - pr).abs())
+                .max((b - pb).abs())
+                .max((sat_l - psl).abs())
+                .max((sat_r - psr).abs());
+            if max_delta < 2 {
+                return;
+            }
         }
         self.last_rgn = key;
 
         unsafe {
-            let hrgn = CreateRoundRectRgn(l, t, r, b, ell, ell);
+            let hrgn = if is_bezel {
+                // Exact flat-top rounded-bottom body + true concave left & right ears (ZERO sliced corners!)
+                let r_px = (ell / 2).max(2);
+                let body_round = CreateRoundRectRgn(l, -r_px, r, b, ell, ell);
+                let clip_top = CreateRectRgn(l, 0, r, b);
+                if !body_round.is_invalid() && !clip_top.is_invalid() {
+                    let _ = CombineRgn(body_round, body_round, clip_top, RGN_AND);
+                }
+                if !clip_top.is_invalid() {
+                    let _ = DeleteObject(clip_top);
+                }
+                if !body_round.is_invalid() && e_px > 1 {
+                    let x0 = (nx * scale).floor() as i32;
+                    let x1 = ((nx + w) * scale).ceil() as i32;
+                    // Left concave ear = box [x0 - e_px .. x0 + 1, 0 .. e_px + 1] MINUS circle centered at (x0 - e_px, e_px)
+                    let left_box = CreateRectRgn((x0 - e_px).max(0), 0, x0 + 1, e_px + 1);
+                    let left_cut = CreateEllipticRgn(x0 - 2 * e_px, 0, x0, 2 * e_px);
+                    if !left_box.is_invalid() && !left_cut.is_invalid() {
+                        let _ = CombineRgn(left_box, left_box, left_cut, RGN_DIFF);
+                        let _ = CombineRgn(body_round, body_round, left_box, RGN_OR);
+                    }
+                    if !left_box.is_invalid() {
+                        let _ = DeleteObject(left_box);
+                    }
+                    if !left_cut.is_invalid() {
+                        let _ = DeleteObject(left_cut);
+                    }
+                    // Right concave ear = box [x1 - 1 .. x1 + e_px, 0 .. e_px + 1] MINUS circle centered at (x1 + e_px, e_px)
+                    let right_box = CreateRectRgn(x1 - 1, 0, x1 + e_px, e_px + 1);
+                    let right_cut = CreateEllipticRgn(x1, 0, x1 + 2 * e_px, 2 * e_px);
+                    if !right_box.is_invalid() && !right_cut.is_invalid() {
+                        let _ = CombineRgn(right_box, right_box, right_cut, RGN_DIFF);
+                        let _ = CombineRgn(body_round, body_round, right_box, RGN_OR);
+                    }
+                    if !right_box.is_invalid() {
+                        let _ = DeleteObject(right_box);
+                    }
+                    if !right_cut.is_invalid() {
+                        let _ = DeleteObject(right_cut);
+                    }
+                }
+                body_round
+            } else {
+                CreateRoundRectRgn(l, t, r, b, ell, ell)
+            };
+
             if !hrgn.is_invalid() {
+                if let Some(wr) = split_wing {
+                    if sat_r > sat_l {
+                        let sat_t = ((wr.y - 1.0) * scale).floor().max(0.0) as i32;
+                        let sat_b = ((wr.y + wr.h + 1.0) * scale).ceil() as i32;
+                        let sat_ell = (((wr.h + 2.0) * scale).round() as i32).max(2);
+                        let sat_rgn = CreateRoundRectRgn(sat_l, sat_t, sat_r, sat_b, sat_ell, sat_ell);
+                        if !sat_rgn.is_invalid() {
+                            let _ = CombineRgn(hrgn, hrgn, sat_rgn, RGN_OR);
+                            let _ = DeleteObject(sat_rgn);
+                        }
+                    }
+                }
                 if SetWindowRgn(self.hwnd, hrgn, false) == 0 {
                     let _ = DeleteObject(hrgn);
                 }
@@ -520,15 +669,87 @@ impl App {
             let (ew, eh) = self.cfg.scale.expanded_size();
             let nx = (CANVAS_W_DIP - ew) * 0.5;
             let ny = self.cfg.effective_top_margin_px() as f32;
-            self.sync_window_region(nx, ny, ew, eh, self.cfg.corner_style.expanded_radius(), 1.0, false);
+            let ear = if self.cfg.corner_style.is_bezel_merged() {
+                bezel_ear_radius(eh, 1.0)
+            } else {
+                0.0
+            };
+            self.sync_window_region(
+                nx,
+                ny,
+                ew,
+                eh,
+                self.cfg.corner_style.expanded_radius(),
+                ear,
+                None,
+                false,
+            );
             if self.active_tab == TabId::System {
                 self.system_active_flag.store(true, Ordering::Release);
                 let _ = self.system_wake_tx.send(());
             }
         } else {
+            self.size_morphing = false;
+            self.size_grace_until = None;
             self.sport_search_active = false;
             self.collapsed_since = Some(Instant::now());
             self.system_active_flag.store(false, Ordering::Relaxed);
+        }
+        self.last_frame = Instant::now();
+        self.dirty = true;
+    }
+
+    fn apply_scale_change(&mut self, next_scale: NotchScale) {
+        if self.cfg.scale == next_scale {
+            return;
+        }
+        self.cfg.scale = next_scale;
+        self.cfg.save();
+        self.tab_ind_init = false;
+        // Clamp adaptive scroll offsets & clear any active drags cleanly when changing size tier
+        let (sc, sr) = shelf_grid(next_scale);
+        let shelf_cap = sc * sr;
+        self.shelf_scroll = self.shelf_scroll.min(self.shelf.count().saturating_sub(shelf_cap));
+        let mix_cap = mixer_visible_rows(next_scale);
+        self.mixer_scroll = self.mixer_scroll.min(self.audio.sessions.len().saturating_sub(mix_cap));
+        let clip_cap = clips_visible_rows(next_scale);
+        self.clips_scroll = self.clips_scroll.min(self.vault.clips.len().saturating_sub(clip_cap));
+        let note_cap = notes_visible_rows(next_scale);
+        self.notes_scroll = self.notes_scroll.min(self.vault.notes.len().saturating_sub(note_cap));
+        self.dragging_vol = None;
+        self.dragging_vol_dial = None;
+        self.dragging_app_vol = None;
+        self.dragging_seek = None;
+        self.dragging_focus_wheel = None;
+
+        if self.expanded {
+            self.size_morphing = true;
+            self.size_grace_until = Some(Instant::now() + Duration::from_millis(850));
+            self.leave_since = None;
+            let (tw, th) = self.cfg.scale.expanded_size();
+            let bw = self.w_spring.val.max(tw) + 4.0;
+            let bh = self.h_spring.val.max(th) + 4.0;
+            let bnx = (CANVAS_W_DIP - bw) * 0.5;
+            let bny = self.cfg.effective_top_margin_px() as f32;
+            let ear = if self.cfg.corner_style.is_bezel_merged() {
+                bezel_ear_radius(bh, 1.0)
+            } else {
+                0.0
+            };
+            self.last_rgn = (false, 0, 0, 0, 0, 0, 0, 0, 0);
+            self.sync_window_region(
+                bnx,
+                bny,
+                bw,
+                bh,
+                self.cfg.corner_style.expanded_radius(),
+                ear,
+                None,
+                false,
+            );
+        } else {
+            self.size_morphing = false;
+            self.last_rgn = (false, 0, 0, 0, 0, 0, 0, 0, 0);
         }
         self.last_frame = Instant::now();
         self.dirty = true;
@@ -681,8 +902,8 @@ impl App {
         {
             return NotchVisualMode::MatchReminder;
         }
-        // Active Focus session takes collapsed countdown slot
-        if self.focus.running || self.focus.finished {
+        // Active or paused Focus/Break session takes collapsed countdown slot
+        if self.focus.pill_view().is_some() {
             return NotchVisualMode::Idle;
         }
 
@@ -727,17 +948,46 @@ impl App {
     fn sync_targets(&mut self) {
         let f = self.cfg.scale.idle_width_factor();
         let mode = self.current_mode();
+        let is_bezel = self.cfg.corner_style.is_bezel_merged();
+        let bezel_h_add: f32 = if is_bezel { 2.0 } else { 0.0 };
+        let scale_h_off: f32 = match self.cfg.scale {
+            NotchScale::Compact => -3.0,
+            NotchScale::Standard => 0.0,
+            NotchScale::Wide => 3.0,
+        };
+        let wing_active = self.split_wing_active(mode);
+        let mic_inline_extra = if self.audio.mic_muted
+            && !wing_active
+            && !matches!(mode, NotchVisualMode::DropZone | NotchVisualMode::Expanded | NotchVisualMode::VolumeOsd)
+            && !(mode == NotchVisualMode::Idle && self.cfg.idle_style == IdleStyle::MinimalBar)
+        {
+            28.0
+        } else {
+            0.0
+        };
+        let caffeine_inline_extra = if self.system_cache.caffeine_on
+            && !wing_active
+            && mode == NotchVisualMode::Idle
+            && self.focus.pill_view().is_none()
+            && !matches!(self.cfg.idle_style, IdleStyle::MinimalBar | IdleStyle::SystemPulse)
+        {
+            24.0
+        } else {
+            0.0
+        };
         let (tw, th, te) = match mode {
             NotchVisualMode::DropZone => (376.0, 94.0, 0.0),
             NotchVisualMode::Expanded => {
                 let (ew, eh) = self.cfg.scale.expanded_size();
                 (ew, eh, 1.0)
             }
-            NotchVisualMode::VolumeOsd => (244.0 * f, 32.0, 0.0),
-            NotchVisualMode::GoalFlash => (348.0 * f, 34.0, 0.0),
-            NotchVisualMode::MatchReminder => (368.0 * f, 34.0, 0.0),
+            NotchVisualMode::VolumeOsd => {
+                let base_w = if self.cfg.scale == NotchScale::Wide { 296.0 } else { 248.0 * f };
+                (base_w, (32.0 + scale_h_off + bezel_h_add).max(28.0), 0.0)
+            }
+            NotchVisualMode::GoalFlash => (348.0 * f, 34.0 + bezel_h_add, 0.0),
+            NotchVisualMode::MatchReminder => (368.0 * f, 34.0 + bezel_h_add, 0.0),
             NotchVisualMode::LiveMatchCompact => {
-                // Generous auto-fit width so `90'+4'` / `AET` / `PEN` NEVER clip against crests!
                 let live_len = self
                     .sport_cache
                     .live_match
@@ -746,7 +996,7 @@ impl App {
                     .map(|m| m.compact_live_pill().len())
                     .unwrap_or(14);
                 let est = (live_len as f32 * 7.4 + 78.0).clamp(218.0, 276.0);
-                (est * f, 30.0, 0.0)
+                (est * f + mic_inline_extra, (30.0 + scale_h_off + bezel_h_add).max(28.0), 0.0)
             }
             NotchVisualMode::MatchdayCompact => {
                 let txt_len = self
@@ -756,36 +1006,64 @@ impl App {
                     .map(|m| m.compact_matchday_pill(self.cfg.use_24h_clock).len())
                     .unwrap_or(16);
                 let est = (txt_len as f32 * 7.2 + 76.0).clamp(212.0, 272.0);
-                (est * f, 30.0, 0.0)
+                (est * f + mic_inline_extra, (30.0 + scale_h_off + bezel_h_add).max(28.0), 0.0)
             }
-            NotchVisualMode::MediaCompact => (278.0 * f, 32.0, 0.0),
+            NotchVisualMode::MediaCompact => {
+                let base_w = match self.cfg.scale {
+                    NotchScale::Compact => 244.0,
+                    NotchScale::Standard => 284.0,
+                    NotchScale::Wide => 334.0,
+                };
+                (base_w + mic_inline_extra, (32.0 + scale_h_off + bezel_h_add).max(28.0), 0.0)
+            }
             NotchVisualMode::Idle => {
-                if self.focus.running || self.focus.finished {
-                    let with_eq =
-                        self.cfg.tab_media && self.media_cache.has_session && self.media_cache.is_playing;
-                    if with_eq {
-                        (148.0 * f, 29.0, 0.0)
+                if self.cfg.idle_style == IdleStyle::MinimalBar {
+                    let mw = if is_bezel { 88.0 } else { 84.0 };
+                    let mh = if is_bezel { 11.0 } else { 10.0 };
+                    (mw, mh, 0.0)
+                } else if let Some(pv) = self.focus.pill_view() {
+                    if pv.finished {
+                        (146.0 * f, (28.0 + scale_h_off + bezel_h_add).max(26.0), 0.0)
+                    } else if self.cfg.focus_pill_liquid_bar {
+                        (140.0 * f + mic_inline_extra * 0.5, (25.0 + bezel_h_add).max(24.0), 0.0)
                     } else {
-                        (118.0 * f, 29.0, 0.0)
+                        let with_eq =
+                            self.cfg.tab_media && self.media_cache.has_session && self.media_cache.is_playing;
+                        let tag_extra = if self.cfg.scale == NotchScale::Wide { 44.0 } else { 0.0 };
+                        let base = if with_eq { 152.0 } else { 120.0 };
+                        (base * f + tag_extra + mic_inline_extra, (29.0 + scale_h_off + bezel_h_add).max(27.0), 0.0)
                     }
                 } else {
+                    let pill_h = (31.0 + scale_h_off + bezel_h_add).max(28.0);
                     match self.cfg.idle_style {
-                        IdleStyle::MinimalBar => (76.0, 9.0, 0.0),
                         IdleStyle::ClockDate => {
-                            let base = if self.cfg.show_clock_seconds { 196.0 } else { 172.0 };
-                            (base * f, 28.0, 0.0)
+                            let base = if self.cfg.show_clock_seconds { 218.0 } else { 192.0 };
+                            (base * f + mic_inline_extra + caffeine_inline_extra, pill_h, 0.0)
                         }
-                        IdleStyle::SystemPulse => (182.0 * f, 28.0, 0.0),
+                        IdleStyle::SystemPulse => {
+                            let base = match self.cfg.scale {
+                                NotchScale::Compact => 168.0,
+                                NotchScale::Standard => 204.0,
+                                NotchScale::Wide => 252.0,
+                            };
+                            (base + mic_inline_extra, pill_h, 0.0)
+                        }
                         _ => {
                             if self.shelf.count() > 0
                                 && self.cfg.tab_shelf
                                 && self.cfg.idle_style == IdleStyle::Smart
                             {
-                                (168.0 * f, 28.0, 0.0)
+                                let base = if self.cfg.scale == NotchScale::Compact { 138.0 } else { 174.0 };
+                                (base * f.min(1.08) + mic_inline_extra, pill_h, 0.0)
+                            } else if self.cfg.scale == NotchScale::Wide
+                                && self.cfg.idle_style == IdleStyle::Smart
+                            {
+                                let base = if self.cfg.show_clock_seconds { 226.0 } else { 200.0 };
+                                (base + mic_inline_extra + caffeine_inline_extra, pill_h, 0.0)
                             } else if self.cfg.show_clock_seconds {
-                                (134.0 * f, 28.0, 0.0)
+                                (138.0 * f + mic_inline_extra + caffeine_inline_extra, pill_h, 0.0)
                             } else {
-                                (114.0 * f, 28.0, 0.0)
+                                (116.0 * f + mic_inline_extra + caffeine_inline_extra, pill_h, 0.0)
                             }
                         }
                     }
@@ -793,13 +1071,30 @@ impl App {
             }
         };
 
+        let target_wing_w = if wing_active {
+            compute_split_wing_width(
+                &self.cfg,
+                mode,
+                &self.media_cache,
+                &self.audio,
+                &self.focus,
+                &self.sport_cache,
+                &self.system_cache,
+                self.shelf.count(),
+            )
+        } else {
+            self.wing_w_spring.target
+        };
+
         if (self.w_spring.target - tw).abs() > 0.1
             || (self.h_spring.target - th).abs() > 0.1
             || (self.exp_spring.target - te).abs() > 0.005
+            || (self.wing_w_spring.target - target_wing_w).abs() > 0.2
         {
             self.w_spring.target = tw;
             self.h_spring.target = th;
             self.exp_spring.target = te;
+            self.wing_w_spring.target = target_wing_w;
             self.last_frame = Instant::now();
             self.dirty = true;
         }
@@ -818,6 +1113,29 @@ impl App {
                 self.dirty = true;
             }
         }
+
+        let target_wheel = self.focus.wheel_fraction();
+        if (self.focus_wheel_spring.target - target_wheel).abs() > 0.001 {
+            self.focus_wheel_spring.target = target_wheel;
+            self.last_frame = Instant::now();
+            self.dirty = true;
+        }
+
+        if self.expanded && self.active_tab == TabId::System {
+            let targets = [
+                self.system_cache.cpu_pct.clamp(0.0, 100.0),
+                self.system_cache.ram_pct.clamp(0.0, 100.0),
+                self.system_cache.disk_used_pct.clamp(0.0, 100.0),
+                self.system_cache.gpu_util_pct.map(|u| u as f32).unwrap_or(0.0).clamp(0.0, 100.0),
+            ];
+            for i in 0..4 {
+                if (self.sys_ring_springs[i].target - targets[i]).abs() > 0.15 {
+                    self.sys_ring_springs[i].target = targets[i];
+                    self.last_frame = Instant::now();
+                    self.dirty = true;
+                }
+            }
+        }
     }
 
     fn is_morphing(&self) -> bool {
@@ -827,10 +1145,15 @@ impl App {
         self.w_spring.is_active(0.08, 0.35)
             || self.h_spring.is_active(0.08, 0.35)
             || self.exp_spring.is_active(0.003, 0.015)
+            || (!self.expanded && self.wing_w_spring.is_active(0.12, 0.45))
             || (self.expanded
                 && (self.tab_ind_x.is_active(0.12, 0.5)
                     || self.tab_ind_w.is_active(0.12, 0.5)
-                    || self.tab_trans.is_active(0.004, 0.02)))
+                    || self.tab_trans.is_active(0.004, 0.02)
+                    || (self.active_tab == TabId::Focus
+                        && self.focus_wheel_spring.is_active(0.0015, 0.01))
+                    || (self.active_tab == TabId::System
+                        && self.sys_ring_springs.iter().any(|s| s.is_active(0.12, 0.6)))))
     }
 
     fn is_actively_dragging(&self) -> bool {
@@ -838,6 +1161,7 @@ impl App {
             return false;
         }
         self.dragging_vol.is_some()
+            || self.dragging_vol_dial.is_some()
             || self.dragging_app_vol.is_some()
             || self.dragging_seek.is_some()
             || self.dragging_focus_wheel.is_some()
@@ -855,7 +1179,7 @@ impl App {
             && visual_moving
             && ((self.expanded && self.active_tab == TabId::Media)
                 || self.current_mode() == NotchVisualMode::MediaCompact
-                || (self.focus.running && !self.expanded))
+                || (self.focus.any_running() && !self.expanded && !self.cfg.focus_pill_liquid_bar))
     }
 
     fn enter_gaming_zero_mode(&mut self) {
@@ -903,7 +1227,7 @@ impl App {
             let _ = SetTimer(self.hwnd, TIMER_FG_CHECK, 900, None);
             let _ = ShowWindow(self.hwnd, SW_SHOWNOACTIVATE);
         }
-        self.last_rgn = (0, 0, 0, 0, 0);
+        self.last_rgn = (false, 0, 0, 0, 0, 0, 0, 0, 0);
         self.sync_fast_timer();
         self.last_frame = Instant::now();
         self.dirty = true;
@@ -962,11 +1286,15 @@ impl App {
             ));
         }
 
-        // 2. Core Audio Events
+        // 2. Core Audio Events (track external mic mute changes too!)
+        let prev_mic_muted = self.audio.mic_muted;
         if self.audio.poll_events() {
             if self.cfg.volume_osd && !self.expanded {
                 self.vol_osd_until = Some(Instant::now() + Duration::from_millis(1350));
             }
+            self.dirty = true;
+        }
+        if self.audio.mic_muted != prev_mic_muted {
             self.dirty = true;
         }
         if let Some(u) = self.vol_osd_until {
@@ -997,13 +1325,24 @@ impl App {
             }
         }
 
-        // 3. WASAPI per-app mixer refresh (only when needed)
-        let need_session_poll = (self.expanded && self.active_tab == TabId::Media)
+        // 3. WASAPI per-app mixer refresh & global mic-mute override enforcement
+        let need_session_poll = (self.expanded
+            && self.active_tab == TabId::Media
+            && self.last_session_poll.elapsed() >= Duration::from_millis(950))
             || (self.audio.is_virtual_cable
                 && (self.audio.muted || self.audio.volume < 0.99)
-                && self.last_session_poll.elapsed() >= Duration::from_millis(1100));
+                && self.last_session_poll.elapsed() >= Duration::from_millis(1100))
+            || (self.audio.mic_muted
+                && self.last_session_poll.elapsed() >= Duration::from_millis(1400));
         if need_session_poll && self.dragging_app_vol.is_none() {
-            self.audio.refresh_sessions();
+            if (self.expanded && self.active_tab == TabId::Media)
+                || (self.audio.is_virtual_cable && (self.audio.muted || self.audio.volume < 0.99))
+            {
+                self.audio.refresh_sessions();
+            }
+            if self.audio.mic_muted {
+                self.audio.enforce_mic_mute_override();
+            }
             self.last_session_poll = Instant::now();
             if self.expanded && self.active_tab == TabId::Media && self.media_mixer_open {
                 self.dirty = true;
@@ -1059,35 +1398,49 @@ impl App {
             }
         }
 
-        // 6. Sync System telemetry (full when System tab open; ultra-light CPU/RAM only if SystemPulse pill active!)
+        // 6. Sync System telemetry (version-gated to cut idle System-tab WARP repaints by ~75%!)
         let want_sys = self.expanded && self.active_tab == TabId::System;
-        let want_pulse = !self.expanded && self.cfg.idle_style == IdleStyle::SystemPulse;
+        let want_pulse = !self.expanded
+            && (self.cfg.idle_style == IdleStyle::SystemPulse
+                || (self.cfg.corner_style.is_split_dual()
+                    && self.cfg.split_wing_mode == SplitWingMode::System));
         self.system_active_flag.store(want_sys, Ordering::Release);
         self.system_pulse_flag.store(want_pulse, Ordering::Release);
         if want_sys || want_pulse {
             if let Ok(g) = self.system_shared.lock() {
-                if (g.cpu_pct - self.system_cache.cpu_pct).abs() > 0.4
-                    || (g.ram_pct - self.system_cache.ram_pct).abs() > 0.2
-                    || want_sys
-                {
+                if g.data_version != self.last_sys_data_version {
+                    self.last_sys_data_version = g.data_version;
+                    let caffeine_on = self.system_cache.caffeine_on;
                     self.system_cache = g.clone();
+                    self.system_cache.caffeine_on = caffeine_on;
                     self.dirty = true;
                 }
             }
         }
 
-        // 7. Focus timer tick
+        // 7. Focus timer tick + zero-fast-timer subtle breathing aura (280ms slow tick ONLY when Focus is open & running!)
         let (ticked, finished_mode) = self.focus.tick();
         if ticked {
             self.dirty = true;
         }
+        if self.expanded && self.active_tab == TabId::Focus && self.focus.running {
+            self.focus_pulse_phase = (self.focus_pulse_phase + 0.45) % std::f32::consts::TAU;
+            self.dirty = true;
+        }
         if let Some(fmode) = finished_mode {
-            self.switch_tab(TabId::Focus);
-            self.set_expanded(true);
-            match fmode {
-                FocusMode::Focus => self.show_toast("Focus session complete & saved!"),
-                FocusMode::Break => self.show_toast("Break complete — ready to focus!"),
+            self.focus_finish_wave_at = Some(Instant::now());
+            if self.cfg.focus_chime_enabled {
+                crate::focus::play_completion_chime(fmode == FocusMode::Break);
             }
+            if self.expanded {
+                self.switch_tab(TabId::Focus);
+                match fmode {
+                    FocusMode::Focus => self.show_toast("Focus session complete & saved!"),
+                    FocusMode::Break => self.show_toast("Break complete — ready to focus!"),
+                }
+            }
+            self.sync_fast_timer();
+            self.dirty = true;
         }
 
         // 8. Clock boundary check (seconds or minutes)
@@ -1134,8 +1487,11 @@ impl App {
         self.sync_fast_timer();
         if self.expanded
             && !self.pinned
+            && !self.size_morphing
+            && !self.size_grace_until.map_or(false, |t| Instant::now() < t)
             && !self.sport_search_active
             && self.dragging_vol.is_none()
+            && self.dragging_vol_dial.is_none()
             && self.dragging_app_vol.is_none()
             && self.dragging_seek.is_none()
             && self.dragging_focus_wheel.is_none()
@@ -1185,9 +1541,14 @@ impl App {
             }
         }
         if let Some(hs) = self.hover_since {
-            if hs.elapsed() >= Duration::from_millis(32) {
+            // 110ms intent dwell prevents accidental top-edge grazes & lets users click collapsed controls cleanly!
+            if hs.elapsed() >= Duration::from_millis(110) {
                 self.hover_since = None;
-                if self.hovered && !self.expanded {
+                let over_wing = self
+                    .split_wing_rect
+                    .zip(self.hover_pos)
+                    .map_or(false, |(wr, (hx, hy))| wr.contains(hx, hy));
+                if self.hovered && !self.expanded && !over_wing {
                     self.set_expanded(true);
                 }
             }
@@ -1200,6 +1561,7 @@ impl App {
                     && !self.pinned
                     && !self.sport_search_active
                     && self.dragging_vol.is_none()
+                    && self.dragging_vol_dial.is_none()
                     && self.dragging_app_vol.is_none()
                     && self.dragging_seek.is_none()
                     && self.dragging_focus_wheel.is_none()
@@ -1243,6 +1605,13 @@ impl App {
         if self.shelf.is_drag_hovering() {
             self.dirty = true;
         }
+        if let Some(t0) = self.focus_finish_wave_at {
+            if t0.elapsed().as_secs_f32() >= 2.8 {
+                self.focus_finish_wave_at = None;
+                self.sync_fast_timer();
+            }
+            self.dirty = true;
+        }
     }
 
     fn step_and_render(&mut self) {
@@ -1254,15 +1623,42 @@ impl App {
         let dt = now.duration_since(self.last_frame).as_secs_f32();
         self.last_frame = now;
 
+        let was_morphing = self.is_morphing();
         let mut moved = false;
-        moved |= self.w_spring.step_tuned(dt, 30.0, 0.91, 0.08, 0.35);
-        moved |= self.h_spring.step_tuned(dt, 30.0, 0.91, 0.08, 0.35);
+        let (w_omega, w_zeta) = if self.size_morphing {
+            (24.5, 1.0) // Critically-damped Apple-silky resize glide: zero bounce, zero overshoot
+        } else {
+            (30.0, 0.91)
+        };
+        moved |= self.w_spring.step_tuned(dt, w_omega, w_zeta, 0.08, 0.35);
+        moved |= self.h_spring.step_tuned(dt, w_omega, w_zeta, 0.08, 0.35);
         moved |= self.exp_spring.step_tuned(dt, 34.0, 1.0, 0.003, 0.015);
+        moved |= self.wing_w_spring.step_tuned(dt, 30.0, 0.92, 0.12, 0.45);
         moved |= self.tab_ind_x.step_tuned(dt, 36.0, 0.92, 0.12, 0.5);
         moved |= self.tab_ind_w.step_tuned(dt, 36.0, 0.92, 0.12, 0.5);
         moved |= self.tab_trans.step_tuned(dt, 38.0, 1.0, 0.004, 0.02);
+        if self.expanded && self.active_tab == TabId::Focus {
+            moved |= self.focus_wheel_spring.step_tuned(dt, 34.0, 0.90, 0.0015, 0.01);
+        } else {
+            self.focus_wheel_spring.snap(self.focus.wheel_fraction());
+        }
+        if self.expanded && self.active_tab == TabId::System {
+            for s in &mut self.sys_ring_springs {
+                moved |= s.step_tuned(dt, 17.5, 1.0, 0.12, 0.6);
+            }
+        } else {
+            for s in &mut self.sys_ring_springs {
+                s.snap(0.0);
+            }
+        }
+        if self.size_morphing
+            && !self.w_spring.is_active(0.08, 0.35)
+            && !self.h_spring.is_active(0.08, 0.35)
+        {
+            self.size_morphing = false;
+        }
 
-        if moved || self.dirty {
+        if moved || self.dirty || (was_morphing && !self.is_morphing()) {
             self.dirty = false;
             self.render_now();
         }
@@ -1276,30 +1672,58 @@ impl App {
         let h = self.h_spring.val;
         let exp = self.exp_spring.val.clamp(0.0, 1.0);
         let shift = if exp < 0.05 { self.oled_shift_x } else { 0.0 };
-        let morphing = self.is_morphing();
+        let shell_morphing = self.w_spring.is_active(0.08, 0.35)
+            || self.h_spring.is_active(0.08, 0.35)
+            || self.exp_spring.is_active(0.003, 0.015)
+            || (!self.expanded && self.wing_w_spring.is_active(0.12, 0.45))
+            || (self.expanded && self.tab_trans.is_active(0.004, 0.02));
         let mode = self.current_mode();
-        let split_offset = if exp < 0.12
-            && self.cfg.corner_style.is_split_dual()
-            && !matches!(mode, NotchVisualMode::DropZone | NotchVisualMode::VolumeOsd)
-            && !(mode == NotchVisualMode::Idle && self.cfg.idle_style == IdleStyle::MinimalBar)
-        {
-            -17.0 // Visually center the [Main Pill + 6px gap + Satellite Bubble] pair!
+        let wing_active = self.split_wing_active(mode);
+        // Unified split_vis (0..1) eliminates the old 0.12 / 0.15 / 0.408 snap & clip bugs!
+        let split_vis = if wing_active {
+            (1.0 - exp * 2.5).clamp(0.0, 1.0)
         } else {
             0.0
         };
-        let raw_nx = (CANVAS_W_DIP - w) * 0.5 + shift + split_offset;
-        let nx = if morphing { raw_nx } else { raw_nx.round() };
+        let wing_w = self.wing_w_spring.val.clamp(28.0, 130.0);
+        let wing_gap = 6.0 * split_vis;
+        let pair_w = w + (wing_gap + wing_w) * split_vis;
+        let raw_nx = (CANVAS_W_DIP - pair_w) * 0.5 + shift;
+        let nx = if shell_morphing { raw_nx } else { raw_nx.round() };
         let ny = (self.cfg.effective_top_margin_px() as f32).round();
 
         let cr_col = self.cfg.corner_style.collapsed_radius(h);
         let cr_exp = self.cfg.corner_style.expanded_radius();
         let radius = cr_col + (cr_exp - cr_col) * exp;
+        let is_bezel = self.cfg.corner_style.is_bezel_merged();
+        let ear = if is_bezel {
+            bezel_ear_radius(h, exp)
+        } else {
+            0.0
+        };
+
+        let split_wing_rect = if split_vis > 0.02 {
+            let wx = (nx + w + wing_gap).round();
+            Some(Rect::new(wx, ny, wing_w.round(), h))
+        } else {
+            None
+        };
 
         self.notch_rect = Rect::new(nx, ny, w, h);
+        self.split_wing_rect = split_wing_rect;
 
-        self.sync_window_region(nx, ny, w, h, radius, exp, morphing);
-        self.gpu
-            .update_glass_backdrop(self.pal.uses_gpu_glass, nx, ny, w, h, radius);
+        self.sync_window_region(nx, ny, w, h, radius, ear, split_wing_rect, shell_morphing);
+        self.gpu.update_glass_backdrop(
+            self.pal.uses_gpu_glass,
+            is_bezel,
+            ear,
+            nx,
+            ny,
+            w,
+            h,
+            radius,
+            split_wing_rect.map(|wr| (wr.x, wr.y, wr.w, wr.h, wr.h * 0.5)),
+        );
 
         // Sync dual-mip album art, direct media player icon, dual-mip dark club crests, & mixer/shelf icons
         self.gpu.sync_album_art(
@@ -1327,6 +1751,9 @@ impl App {
             notch_h: h,
             radius,
             expand_t: exp,
+            split_wing_rect,
+            split_vis,
+            size_morphing: self.size_morphing,
             tab_ind_x: self.tab_ind_x.val,
             tab_ind_w: self.tab_ind_w.val,
             tab_slide_t: self.tab_trans.val.clamp(0.0, 1.0),
@@ -1343,9 +1770,13 @@ impl App {
             pinned: self.pinned,
             hover_pos: self.hover_pos,
             dragging_tab: self.tab_drag.and_then(|td| if td.reordering { Some((td.tab, td.cursor_x)) } else { None }),
-            dragging_vol_active: self.dragging_vol.is_some(),
+            dragging_vol_active: self.dragging_vol.is_some() || self.dragging_vol_dial.is_some(),
             dragging_seek_active: self.dragging_seek.is_some(),
             dragging_focus_wheel: self.dragging_focus_wheel.is_some(),
+            focus_wheel_frac: self.focus_wheel_spring.val.clamp(0.0, 1.0),
+            focus_pulse: 0.5 + 0.5 * self.focus_pulse_phase.sin(),
+            focus_finish_wave: self.focus_finish_wave_t(),
+            focus_selected_day: self.focus_selected_day,
             dragging_app_vol_key: self.dragging_app_vol.as_ref().map(|(k, _)| k.as_str()),
             cfg: &self.cfg,
             pal: &self.pal,
@@ -1356,6 +1787,12 @@ impl App {
             focus: &self.focus,
             sport: &self.sport_cache,
             system: &self.system_cache,
+            sys_rings: [
+                self.sys_ring_springs[0].val,
+                self.sys_ring_springs[1].val,
+                self.sys_ring_springs[2].val,
+                self.sys_ring_springs[3].val,
+            ],
             vault: &self.vault,
             clips_scroll: self.clips_scroll,
             notes_scroll: self.notes_scroll,
@@ -1363,7 +1800,7 @@ impl App {
         };
 
         let hits = &mut self.hits;
-        self.gpu.draw_frame(morphing, |canvas| {
+        self.gpu.draw_frame(shell_morphing, |canvas| {
             render_notch_frame(canvas, &inp, hits);
         });
     }
@@ -1472,6 +1909,39 @@ impl App {
                 self.audio.toggle_mute();
                 self.dirty = true;
             }
+            UiAction::AudioVolumeDial => {
+                if let Some(hit) = self
+                    .hits
+                    .iter()
+                    .find(|h| h.action == UiAction::AudioVolumeDial)
+                    .copied()
+                {
+                    let (px, py) = self.hover_pos.unwrap_or((click_x, hit.rect.y + hit.rect.h * 0.5));
+                    let cx = hit.rect.x + hit.rect.w * 0.5;
+                    let cy = hit.rect.y + hit.rect.h * 0.5;
+                    let dist = (px - cx).hypot(py - cy);
+                    if dist >= 10.0 {
+                        // Direct polar angle click onto 270-deg arc (135 deg -> 405 deg)
+                        let mut rel = (py - cy).atan2(px - cx) - 2.356_194_5;
+                        if rel < 0.0 {
+                            rel += std::f32::consts::TAU;
+                        }
+                        let frac = if rel <= 4.712_389 {
+                            (rel / 4.712_389).clamp(0.0, 1.0)
+                        } else if rel < 5.497_787 {
+                            1.0
+                        } else {
+                            0.0
+                        };
+                        self.audio.set_volume_throttled(frac, true);
+                    }
+                    self.dragging_vol_dial = Some((px, py, self.audio.volume));
+                    unsafe {
+                        SetCapture(self.hwnd);
+                    }
+                    self.dirty = true;
+                }
+            }
             UiAction::AudioVolumeSlider => {
                 if let Some(hit) = self
                     .hits
@@ -1550,11 +2020,22 @@ impl App {
             }
             UiAction::ShelfClearAll => {
                 self.shelf.clear_all();
+                self.audio.app_icons.retain(|k, _| !k.starts_with("shelf:"));
+                self.audio.icons_version = self.audio.icons_version.wrapping_add(1);
                 self.shelf_scroll = 0;
                 self.show_toast("Cleared File Shelf");
             }
             UiAction::ShelfItemRemove(idx) => {
+                let removed_key = self
+                    .shelf
+                    .snapshot_items()
+                    .get(idx)
+                    .map(|it| format!("shelf:{}", it.path));
                 self.shelf.remove_index(idx);
+                if let Some(k) = removed_key {
+                    self.audio.app_icons.remove(&k);
+                    self.audio.icons_version = self.audio.icons_version.wrapping_add(1);
+                }
                 self.dirty = true;
             }
             UiAction::ShelfItemDrag(idx) => {
@@ -1577,24 +2058,89 @@ impl App {
                 self.focus.cycle_tag();
                 self.dirty = true;
             }
+            UiAction::FocusSelectTag(idx) => {
+                self.focus.set_tag(idx);
+                self.dirty = true;
+            }
             UiAction::FocusToggleMode => {
                 self.focus.toggle_mode();
                 self.dirty = true;
             }
+            UiAction::FocusSetMode(to_break) => {
+                self.focus_finish_wave_at = None;
+                self.focus.set_mode(if to_break {
+                    FocusMode::Break
+                } else {
+                    FocusMode::Focus
+                });
+                self.dirty = true;
+            }
+            UiAction::FocusTogglePillStyle => {
+                self.cfg.focus_pill_liquid_bar = !self.cfg.focus_pill_liquid_bar;
+                self.cfg.save();
+                self.show_toast(if self.cfg.focus_pill_liquid_bar {
+                    "Notch timer: Draining Color Bar"
+                } else {
+                    "Notch timer: Numeric Countdown"
+                });
+            }
+            UiAction::FocusToggleChime => {
+                self.cfg.focus_chime_enabled = !self.cfg.focus_chime_enabled;
+                self.cfg.save();
+                if self.cfg.focus_chime_enabled {
+                    crate::focus::play_completion_chime(false);
+                    self.show_toast("Completion chime enabled");
+                } else {
+                    self.show_toast("Completion chime muted");
+                }
+            }
+            UiAction::FocusExtend(extra) => {
+                let added = self.focus.extend_minutes(extra);
+                if added > 0 {
+                    self.show_toast(format!("Extended +{}m", added));
+                } else {
+                    self.show_toast("Already at max duration");
+                }
+            }
+            UiAction::FocusCycleGoal => {
+                self.cfg.cycle_focus_daily_goal();
+                self.cfg.save();
+                self.show_toast(format!(
+                    "Daily goal: {}",
+                    FocusEngine::format_minutes_human(self.cfg.focus_daily_goal_mins)
+                ));
+            }
+            UiAction::FocusClearDaySelection => {
+                self.focus_selected_day = None;
+                self.dirty = true;
+            }
             UiAction::FocusStartBreak => {
+                self.focus_finish_wave_at = None;
                 self.focus.start_quick_break(5);
                 self.dirty = true;
             }
             UiAction::FocusStartFresh => {
+                self.focus_finish_wave_at = None;
                 self.focus.start_fresh_focus();
                 self.dirty = true;
             }
-            UiAction::FocusWheelDrag | UiAction::FocusDayBar(_) => {}
+            UiAction::FocusWheelDrag => {}
+            UiAction::FocusDayBar(day_idx) => {
+                let idx = (day_idx as usize).min(6);
+                if self.focus_selected_day == Some(idx) {
+                    self.focus_selected_day = None;
+                } else {
+                    self.focus_selected_day = Some(idx);
+                }
+                self.dirty = true;
+            }
             UiAction::FocusToggle => {
+                self.focus_finish_wave_at = None;
                 self.focus.toggle();
                 self.dirty = true;
             }
             UiAction::FocusReset => {
+                self.focus_finish_wave_at = None;
                 self.focus.reset();
                 self.dirty = true;
             }
@@ -1788,18 +2334,21 @@ impl App {
             UiAction::QuickMicMute => {
                 self.audio.toggle_mic_mute();
                 self.show_toast(if self.audio.mic_muted {
-                    "Microphone Muted"
+                    "All Microphones Muted"
                 } else {
-                    "Microphone Live"
+                    "Microphones Live"
                 });
             }
             UiAction::QuickCaffeine => {
                 self.system_cache.caffeine_on = !self.system_cache.caffeine_on;
+                if let Ok(mut g) = self.system_shared.lock() {
+                    g.caffeine_on = self.system_cache.caffeine_on;
+                }
                 set_caffeine(self.system_cache.caffeine_on);
                 self.show_toast(if self.system_cache.caffeine_on {
-                    "Keep Awake ON"
+                    "Caffeinate ON — Staying awake"
                 } else {
-                    "Keep Awake OFF"
+                    "Caffeinate OFF"
                 });
             }
             UiAction::ClipCopy(idx) => {
@@ -1854,6 +2403,7 @@ impl App {
             UiAction::SetTheme(t) => {
                 self.cfg.theme = t;
                 self.pal = ThemePalette::from_config(&self.cfg);
+                self.last_rgn = (false, 0, 0, 0, 0, 0, 0, 0, 0);
                 self.cfg.save();
                 self.show_toast(format!("Theme: {}", t.name()));
             }
@@ -1866,8 +2416,13 @@ impl App {
             UiAction::CycleCornerStyle => {
                 self.cfg.corner_style = self.cfg.corner_style.next();
                 self.cfg.save();
-                self.last_rgn = (0, 0, 0, 0, 0);
+                self.last_rgn = (false, 0, 0, 0, 0, 0, 0, 0, 0);
                 self.show_toast(format!("Shape: {}", self.cfg.corner_style.label()));
+            }
+            UiAction::CycleSplitWingMode => {
+                self.cfg.split_wing_mode = self.cfg.split_wing_mode.next();
+                self.cfg.save();
+                self.show_toast(format!("Split Wing: {}", self.cfg.split_wing_mode.label()));
             }
             UiAction::CycleCardStyle => {
                 self.cfg.card_style = self.cfg.card_style.next();
@@ -1875,11 +2430,10 @@ impl App {
                 self.dirty = true;
             }
             UiAction::CycleScale => {
-                self.cfg.scale = self.cfg.scale.next();
-                self.cfg.save();
-                self.tab_ind_init = false;
-                self.last_rgn = (0, 0, 0, 0, 0);
-                self.dirty = true;
+                self.apply_scale_change(self.cfg.scale.next());
+            }
+            UiAction::SetScale(sc) => {
+                self.apply_scale_change(sc);
             }
             UiAction::CycleBorder => {
                 self.cfg.border_level = (self.cfg.border_level + 1) % 3;
@@ -1890,7 +2444,7 @@ impl App {
             UiAction::CycleTopMargin => {
                 self.cfg.cycle_top_margin();
                 self.cfg.save();
-                self.last_rgn = (0, 0, 0, 0, 0);
+                self.last_rgn = (false, 0, 0, 0, 0, 0, 0, 0, 0);
                 self.dirty = true;
             }
             UiAction::ToggleFeatureTab(t) => {
@@ -2009,10 +2563,9 @@ impl App {
             let _ = AppendMenuW(menu, MF_STRING, 100, w!("Open Onyx Style Studio"));
             let _ = AppendMenuW(menu, MF_STRING, 105, w!("Customize Idle Pill"));
             let _ = AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null());
-            let _ = AppendMenuW(menu, f_chk(self.cfg.theme == ThemeId::ObsidianOled), 101, w!("Theme: Obsidian OLED"));
-            let _ = AppendMenuW(menu, f_chk(self.cfg.theme == ThemeId::LiquidGlass), 102, w!("Theme: Liquid Glass (Blur)"));
-            let _ = AppendMenuW(menu, f_chk(self.cfg.theme == ThemeId::TitaniumCeramic), 103, w!("Theme: Titanium Ceramic"));
-            let _ = AppendMenuW(menu, f_chk(self.cfg.theme == ThemeId::GraphiteVelvet), 104, w!("Theme: Graphite Velvet"));
+            let _ = AppendMenuW(menu, f_chk(self.cfg.theme == ThemeId::ObsidianOled), 101, w!("Theme: Obsidian (Pure OLED Stealth)"));
+            let _ = AppendMenuW(menu, f_chk(self.cfg.theme == ThemeId::LiquidGlass), 102, w!("Theme: Liquid Glass"));
+            let _ = AppendMenuW(menu, f_chk(self.cfg.theme == ThemeId::GraphiteVelvet), 103, w!("Theme: Graphite (Cockpit Blade)"));
             let _ = AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null());
             let _ = AppendMenuW(menu, f_chk(self.cfg.gaming_zero_mode), 110, w!("Gaming Zero-Resource Hide"));
             let _ = AppendMenuW(menu, f_chk(self.pinned), 111, w!("Pin Notch Open"));
@@ -2047,8 +2600,7 @@ impl App {
                 }
                 101 => self.execute_action(UiAction::SetTheme(ThemeId::ObsidianOled), 0.0),
                 102 => self.execute_action(UiAction::SetTheme(ThemeId::LiquidGlass), 0.0),
-                103 => self.execute_action(UiAction::SetTheme(ThemeId::TitaniumCeramic), 0.0),
-                104 => self.execute_action(UiAction::SetTheme(ThemeId::GraphiteVelvet), 0.0),
+                103 => self.execute_action(UiAction::SetTheme(ThemeId::GraphiteVelvet), 0.0),
                 110 => self.execute_action(UiAction::ToggleGamingZero, 0.0),
                 111 => self.execute_action(UiAction::TogglePin, 0.0),
                 199 => {
@@ -2085,25 +2637,16 @@ unsafe extern "system" fn wnd_proc(
             if app.in_gaming_zero_mode {
                 return LRESULT(HTTRANSPARENT as isize);
             }
-            let sx = (lparam.0 & 0xFFFF) as i16 as i32;
-            let sy = ((lparam.0 >> 16) & 0xFFFF) as i16 as i32;
-            let mut pt = POINT { x: sx, y: sy };
-            let _ = ScreenToClient(hwnd, &mut pt);
-            let scale = (app.dpi / 96.0).max(1.0);
-            let px = pt.x as f32 / scale;
-            let py = pt.y as f32 / scale;
-            let r = app.notch_rect;
-            let split_extra = if !app.expanded && app.cfg.corner_style.is_split_dual() { 38.0 } else { 0.0 };
-            let hit = px >= r.x - 5.0
-                && px <= r.x + r.w + 5.0 + split_extra
-                && py >= 0.0
-                && py <= r.y + r.h + 5.0;
-            return LRESULT(if hit { HTCLIENT as isize } else { HTTRANSPARENT as isize });
+            // Kernel SetWindowRgn clips hit-testing strictly to the exact visible pill
+            // (and SplitDual satellite bubble). Never return HTTRANSPARENT inside the
+            // region — Win32 HTTRANSPARENT only passes through to same-thread windows
+            // and silently eats clicks meant for other applications underneath.
+            return LRESULT(HTCLIENT as isize);
         }
 
         WM_CAPTURECHANGED => {
             // Prevents stuck slider/tab drag or permanently frozen media sync if Windows revokes mouse capture!
-            if app.dragging_vol.take().is_some() {
+            if app.dragging_vol.take().is_some() || app.dragging_vol_dial.take().is_some() {
                 app.audio.set_volume_throttled(app.audio.volume, true);
             }
             if let Some((key, _)) = app.dragging_app_vol.take() {
@@ -2174,13 +2717,18 @@ unsafe extern "system" fn wnd_proc(
                     app.dirty = true;
                 }
                 if td.reordering {
-                    let (start_x, tab_w, tab_gap) =
-                        compute_tab_layout(&app.cfg, app.notch_rect.w);
-                    let step = (tab_w + tab_gap).max(1.0);
-                    let rel_x = px - (app.notch_rect.x + start_x);
-                    let n = app.cfg.enabled_feature_tabs().len().max(1);
-                    let target_idx =
-                        ((rel_x / step).floor() as isize).clamp(0, (n - 1) as isize) as usize;
+                    let rects = compute_tab_rects(&app.cfg, app.notch_rect.w, td.tab);
+                    let rel_x = px - app.notch_rect.x;
+                    let target_idx = rects
+                        .iter()
+                        .enumerate()
+                        .min_by(|(_, (_, x1, w1)), (_, (_, x2, w2))| {
+                            let d1 = (rel_x - (*x1 + *w1 * 0.5)).abs();
+                            let d2 = (rel_x - (*x2 + *w2 * 0.5)).abs();
+                            d1.partial_cmp(&d2).unwrap_or(std::cmp::Ordering::Equal)
+                        })
+                        .map(|(i, _)| i)
+                        .unwrap_or(0);
                     if app.cfg.move_enabled_tab(td.tab, target_idx) {
                         td.moved = true;
                         let (ew, _) = app.cfg.scale.expanded_size();
@@ -2195,9 +2743,17 @@ unsafe extern "system" fn wnd_proc(
                 return LRESULT(0);
             }
 
-            // 1. Active Master Volume Slider Drag (0.001ms visual + 36Hz COM commit!)
+            // 1. Active Master Volume Slider / Rotary Dial Drag (0.001ms visual + 36Hz COM commit!)
             if let Some(vr) = app.dragging_vol {
                 let frac = ((px - vr.x) / vr.w.max(1.0)).clamp(0.0, 1.0);
+                app.audio.set_volume_throttled(frac, false);
+                app.dirty = true;
+                return LRESULT(0);
+            }
+            if let Some((sx, sy, start_vol)) = app.dragging_vol_dial {
+                // Smooth DAW-grade rotary knob drag (right or up increases, left or down decreases!)
+                let delta = ((px - sx) - (py - sy)) / 120.0;
+                let frac = (start_vol + delta).clamp(0.0, 1.0);
                 app.audio.set_volume_throttled(frac, false);
                 app.dirty = true;
                 return LRESULT(0);
@@ -2219,14 +2775,10 @@ unsafe extern "system" fn wnd_proc(
                 app.dirty = true;
                 return LRESULT(0);
             }
-            // 2b. Active Focus Chronograph Wheel Drag (360Hz tactile radial dial!)
-            if let Some((cx, cy)) = app.dragging_focus_wheel {
-                let mut ang = (py - cy).atan2(px - cx) + std::f32::consts::FRAC_PI_2;
-                if ang < 0.0 {
-                    ang += std::f32::consts::TAU;
-                }
-                let frac = (ang / std::f32::consts::TAU).clamp(0.0, 1.0);
-                app.focus.set_from_wheel_fraction(frac);
+            // 2b. Active Focus Precision Vernier Drag (horizontal Braun caliper scrub!)
+            if let Some(vr) = app.dragging_focus_wheel {
+                let frac = ((px - vr.x) / vr.w.max(1.0)).clamp(0.0, 1.0);
+                app.focus.set_from_wheel_fraction(frac, None);
                 app.dirty = true;
                 return LRESULT(0);
             }
@@ -2254,10 +2806,15 @@ unsafe extern "system" fn wnd_proc(
                 }
             }
 
+            let over_wing = !app.expanded
+                && app
+                    .split_wing_rect
+                    .map_or(false, |wr| wr.contains(px, py));
+
             if !app.hovered {
                 app.hovered = true;
                 app.leave_since = None;
-                if !app.expanded {
+                if !app.expanded && !over_wing {
                     app.hover_since = Some(Instant::now());
                     app.set_hover_timer(true);
                 }
@@ -2268,19 +2825,26 @@ unsafe extern "system" fn wnd_proc(
                     dwHoverTime: 0,
                 };
                 let _ = TrackMouseEvent(&mut tme);
+            } else if !app.expanded {
+                if over_wing {
+                    // Hovering the interactive Split Wing keeps the notch collapsed so you can click wing controls directly!
+                    app.hover_since = None;
+                } else if app.hover_since.is_none() && app.notch_rect.contains(px, py) {
+                    app.hover_since = Some(Instant::now());
+                    app.set_hover_timer(true);
+                }
             }
 
-            // PERF FIX: On 1000Hz gaming mice, ONLY repaint when the hovered interactive target changes!
-            if app.expanded {
-                let cur_hov = app
-                    .hits
-                    .iter()
-                    .find(|h| h.rect.contains(px, py))
-                    .map(|h| h.action);
-                if cur_hov != app.last_hovered_action {
-                    app.last_hovered_action = cur_hov;
-                    app.dirty = true;
-                }
+            // PERF: On 1000Hz gaming mice, ONLY repaint when the hovered interactive target changes
+            // (now works for collapsed interactive pills & Split Wing too!).
+            let cur_hov = app
+                .hits
+                .iter()
+                .find(|h| h.rect.contains(px, py))
+                .map(|h| h.action);
+            if cur_hov != app.last_hovered_action {
+                app.last_hovered_action = cur_hov;
+                app.dirty = true;
             }
             return LRESULT(0);
         }
@@ -2293,8 +2857,11 @@ unsafe extern "system" fn wnd_proc(
             app.pending_shelf_drag = None;
             if app.expanded
                 && !app.pinned
+                && !app.size_morphing
+                && !app.size_grace_until.map_or(false, |t| Instant::now() < t)
                 && !app.sport_search_active
                 && app.dragging_vol.is_none()
+                && app.dragging_vol_dial.is_none()
                 && app.dragging_app_vol.is_none()
                 && app.dragging_seek.is_none()
                 && app.dragging_focus_wheel.is_none()
@@ -2311,6 +2878,7 @@ unsafe extern "system" fn wnd_proc(
             let (px, py) = dip_from_lparam(lparam, app.dpi);
             if !app.expanded {
                 if let Some(hit) = app.hits.iter().find(|h| h.rect.contains(px, py)).copied() {
+                    app.hover_since = None;
                     app.execute_action(hit.action, px);
                 } else {
                     app.hover_since = None;
@@ -2340,15 +2908,10 @@ unsafe extern "system" fn wnd_proc(
                         }
                     }
                     UiAction::FocusWheelDrag => {
-                        let cx = hit.rect.x + hit.rect.w * 0.5;
-                        let cy = hit.rect.y + hit.rect.h * 0.5;
-                        app.dragging_focus_wheel = Some((cx, cy));
-                        let mut ang = (py - cy).atan2(px - cx) + std::f32::consts::FRAC_PI_2;
-                        if ang < 0.0 {
-                            ang += std::f32::consts::TAU;
-                        }
-                        let frac = (ang / std::f32::consts::TAU).clamp(0.0, 1.0);
-                        app.focus.set_from_wheel_fraction(frac);
+                        let vr = Rect::new(hit.rect.x + 4.0, hit.rect.y, (hit.rect.w - 8.0).max(1.0), hit.rect.h);
+                        app.dragging_focus_wheel = Some(vr);
+                        let frac = ((px - vr.x) / vr.w).clamp(0.0, 1.0);
+                        app.focus.set_from_wheel_fraction(frac, None);
                         SetCapture(hwnd);
                         app.dirty = true;
                     }
@@ -2401,6 +2964,11 @@ unsafe extern "system" fn wnd_proc(
                 let _ = ReleaseCapture();
                 app.dirty = true;
             }
+            if app.dragging_vol_dial.take().is_some() {
+                app.audio.set_volume_throttled(app.audio.volume, true);
+                let _ = ReleaseCapture();
+                app.dirty = true;
+            }
             if let Some((key, vr)) = app.dragging_app_vol.take() {
                 let frac = ((px - vr.x) / vr.w.max(1.0)).clamp(0.0, 1.0);
                 app.audio.set_app_volume_throttled(&key, frac, true);
@@ -2428,6 +2996,14 @@ unsafe extern "system" fn wnd_proc(
 
         WM_RBUTTONUP => {
             let (px, py) = dip_from_lparam(lparam, app.dpi);
+            if !app.expanded
+                && app
+                    .split_wing_rect
+                    .map_or(false, |wr| wr.contains(px, py))
+            {
+                app.execute_action(UiAction::CycleSplitWingMode, px);
+                return LRESULT(0);
+            }
             if app.expanded && app.active_tab == TabId::System {
                 let slot_hit = app.hits.iter().find_map(|h| match h.action {
                     UiAction::QuickAppLaunch(i) | UiAction::QuickAppPick(i) if h.rect.contains(px, py) => Some(i),
@@ -2448,9 +3024,7 @@ unsafe extern "system" fn wnd_proc(
                     IDC_SIZEWE
                 } else {
                     let over_interactive = app.hover_pos.map_or(false, |(hx, hy)| {
-                        app.hits
-                            .iter()
-                            .any(|h| !matches!(h.action, UiAction::FocusDayBar(_)) && h.rect.contains(hx, hy))
+                        app.hits.iter().any(|h| h.rect.contains(hx, hy))
                     });
                     if over_interactive { IDC_HAND } else { IDC_ARROW }
                 };
@@ -2463,7 +3037,34 @@ unsafe extern "system" fn wnd_proc(
 
         WM_MOUSEWHEEL => {
             let delta = ((wparam.0 >> 16) as i16) as f32 / 120.0;
+            let over_wing = !app.expanded
+                && app
+                    .split_wing_rect
+                    .zip(app.hover_pos)
+                    .map_or(false, |(wr, (hx, hy))| wr.contains(hx, hy));
+            if over_wing {
+                if app.cfg.split_wing_mode == SplitWingMode::MicAudio {
+                    app.audio.adjust_volume(delta * 0.04);
+                    app.dirty = true;
+                } else if app.last_wing_wheel_at.elapsed() >= Duration::from_millis(180) {
+                    app.last_wing_wheel_at = Instant::now();
+                    app.cfg.split_wing_mode = if delta > 0.0 {
+                        app.cfg.split_wing_mode.prev()
+                    } else {
+                        app.cfg.split_wing_mode.next()
+                    };
+                    app.cfg.save();
+                    app.show_toast(format!("Split Wing: {}", app.cfg.split_wing_mode.label()));
+                }
+                return LRESULT(0);
+            }
+
             let vis_mixer = mixer_visible_rows(app.cfg.scale);
+            let (s_cols, s_rows) = shelf_grid(app.cfg.scale);
+            let vis_shelf = s_cols * s_rows;
+            let vis_clips = clips_visible_rows(app.cfg.scale);
+            let vis_notes = notes_visible_rows(app.cfg.scale);
+
             if app.expanded && app.active_tab == TabId::Media && app.media_mixer_open {
                 let hovered_app_idx = app.hover_pos.and_then(|(hx, hy)| {
                     app.hits.iter().find_map(|h| match h.action {
@@ -2487,35 +3088,60 @@ unsafe extern "system" fn wnd_proc(
                     }
                     app.dirty = true;
                 }
-            } else if app.expanded && app.active_tab == TabId::Shelf && app.shelf.count() > 6 {
+            } else if app.expanded && app.active_tab == TabId::Media {
+                // Allow wheel scrolling individual Quick-App sliders in Spacious Media too!
+                let hovered_app_idx = app.hover_pos.and_then(|(hx, hy)| {
+                    app.hits.iter().find_map(|h| match h.action {
+                        UiAction::AudioAppVolumeSlider(idx) if h.rect.contains(hx, hy) => Some(idx),
+                        _ => None,
+                    })
+                });
+                if let Some(idx) = hovered_app_idx {
+                    if let Some((key, vol)) = app.audio.sessions.get(idx).map(|s| (s.key.clone(), s.volume)) {
+                        app.audio.set_app_volume(&key, (vol + delta * 0.05).clamp(0.0, 1.0));
+                        app.dirty = true;
+                        return LRESULT(0);
+                    }
+                }
+                app.audio.adjust_volume(delta * 0.04);
+                app.dirty = true;
+            } else if app.expanded && app.active_tab == TabId::Shelf && app.shelf.count() > vis_shelf {
+                let step = s_cols;
                 if delta < 0.0 {
-                    app.shelf_scroll = (app.shelf_scroll + 2).min(app.shelf.count().saturating_sub(6));
+                    app.shelf_scroll =
+                        (app.shelf_scroll + step).min(app.shelf.count().saturating_sub(vis_shelf));
                 } else {
-                    app.shelf_scroll = app.shelf_scroll.saturating_sub(2);
+                    app.shelf_scroll = app.shelf_scroll.saturating_sub(step);
                 }
                 app.dirty = true;
             } else if app.expanded && app.active_tab == TabId::Focus && !app.focus.running {
                 app.focus.adjust_minutes(if delta > 0.0 { 1 } else { -1 });
                 app.dirty = true;
-            } else if app.expanded && app.active_tab == TabId::Clipboard && app.vault.clips.len() > 4 {
+            } else if app.expanded
+                && app.active_tab == TabId::Clipboard
+                && app.vault.clips.len() > vis_clips
+            {
                 if delta < 0.0 {
                     app.clips_scroll =
-                        (app.clips_scroll + 1).min(app.vault.clips.len().saturating_sub(4));
+                        (app.clips_scroll + 1).min(app.vault.clips.len().saturating_sub(vis_clips));
                 } else {
                     app.clips_scroll = app.clips_scroll.saturating_sub(1);
                 }
                 app.dirty = true;
-            } else if app.expanded && app.active_tab == TabId::Notes && app.vault.notes.len() > 4 {
+            } else if app.expanded
+                && app.active_tab == TabId::Notes
+                && app.vault.notes.len() > vis_notes
+            {
                 if delta < 0.0 {
                     app.notes_scroll =
-                        (app.notes_scroll + 1).min(app.vault.notes.len().saturating_sub(4));
+                        (app.notes_scroll + 1).min(app.vault.notes.len().saturating_sub(vis_notes));
                 } else {
                     app.notes_scroll = app.notes_scroll.saturating_sub(1);
                 }
                 app.dirty = true;
-            } else if !app.expanded || app.active_tab == TabId::Media {
+            } else if !app.expanded {
                 app.audio.adjust_volume(delta * 0.04);
-                if app.cfg.volume_osd && !app.expanded {
+                if app.cfg.volume_osd {
                     app.vol_osd_until = Some(Instant::now() + Duration::from_millis(1350));
                 }
                 app.dirty = true;
@@ -2603,8 +3229,7 @@ unsafe extern "system" fn wnd_proc(
                     let theme = match lparam.0 {
                         0 => ThemeId::ObsidianOled,
                         1 => ThemeId::LiquidGlass,
-                        2 => ThemeId::TitaniumCeramic,
-                        3 => ThemeId::GraphiteVelvet,
+                        2 => ThemeId::GraphiteVelvet,
                         _ => app.cfg.theme,
                     };
                     app.cfg.theme = theme;
@@ -2641,14 +3266,12 @@ unsafe extern "system" fn wnd_proc(
                     app.dirty = true;
                 }
                 11 => {
-                    app.cfg.scale = match lparam.0 {
+                    let next_scale = match lparam.0 {
                         0 => NotchScale::Compact,
                         1 => NotchScale::Standard,
                         _ => NotchScale::Wide,
                     };
-                    app.tab_ind_init = false;
-                    app.cfg.save();
-                    app.dirty = true;
+                    app.apply_scale_change(next_scale);
                 }
                 _ => {}
             }
@@ -2673,7 +3296,7 @@ unsafe extern "system" fn wnd_proc(
             if new_dpi >= 96.0 {
                 app.dpi = new_dpi;
                 app.gpu.update_dpi(new_dpi);
-                app.last_rgn = (0, 0, 0, 0, 0);
+                app.last_rgn = (false, 0, 0, 0, 0, 0, 0, 0, 0);
                 app.reposition_window();
                 app.dirty = true;
             }
@@ -2759,9 +3382,22 @@ fn handle_cli_flags() -> bool {
                  License: GPL-3.0-or-later\n\
                  Homepage: https://github.com/HANDOFLORDD/onyx\n\n\
                  USAGE:\n    onyx.exe [OPTIONS]\n\n\
-                 OPTIONS:\n    -h, --help       Print help information and exit\n    -V, --version    Print version information and exit",
+                 OPTIONS:\n    -h, --help                 Print help information and exit\n    -V, --version              Print version information and exit\n    --snapshot <DIR> [OPTS]    Render headless 2x HiDPI PNG previews and exit",
                 env!("CARGO_PKG_VERSION")
             );
+            true
+        }
+        "--snapshot" => {
+            unsafe {
+                let _ = windows::Win32::System::Console::AttachConsole(
+                    windows::Win32::System::Console::ATTACH_PARENT_PROCESS,
+                );
+            }
+            let rest: Vec<String> = args.collect();
+            if let Err(e) = snapshot::run_snapshot_cli(&rest) {
+                eprintln!("snapshot error: {e}");
+                std::process::exit(1);
+            }
             true
         }
         _ => false,
@@ -2772,6 +3408,35 @@ fn main() {
     if handle_cli_flags() {
         return;
     }
+
+    // Zero-RAM panic crash diagnostics so any unexpected panic logs file:line cleanly to crash.log
+    std::panic::set_hook(Box::new(|info| {
+        let loc = info
+            .location()
+            .map(|l| format!("{}:{}:{}", l.file(), l.line(), l.column()))
+            .unwrap_or_else(|| "unknown".to_string());
+        let payload = info
+            .payload()
+            .downcast_ref::<&str>()
+            .copied()
+            .or_else(|| info.payload().downcast_ref::<String>().map(|s| s.as_str()))
+            .unwrap_or("panic");
+        let thread = std::thread::current();
+        let tname = thread.name().unwrap_or("unnamed");
+        let line = format!(
+            "[{}] thread='{}' at {} -> {}\n",
+            chrono::Local::now().format("%Y-%m-%d %H:%M:%S"),
+            tname,
+            loc,
+            payload
+        );
+        let p = OnyxConfig::data_dir().join("crash.log");
+        let _ = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(p)
+            .and_then(|mut f| std::io::Write::write_all(&mut f, line.as_bytes()));
+    }));
 
     unsafe {
         let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
@@ -2879,5 +3544,28 @@ fn main() {
 
         G_APP = std::ptr::null_mut();
         OleUninitialize();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Spring;
+
+    #[test]
+    fn spring_renders_final_settled_frame_and_becomes_inactive() {
+        let mut s = Spring::new(560.0);
+        s.target = 105.0;
+        let mut settled_rendered = false;
+        for _ in 0..400 {
+            let moved = s.step_tuned(0.016, 30.0, 0.91, 0.08, 0.35);
+            if moved && !s.is_active(0.08, 0.35) {
+                settled_rendered = true;
+                assert_eq!(s.val, 105.0);
+                assert_eq!(s.vel, 0.0);
+                break;
+            }
+        }
+        assert!(settled_rendered, "final settle step must trigger one last render");
+        assert!(!s.step_tuned(0.016, 30.0, 0.91, 0.08, 0.35));
     }
 }

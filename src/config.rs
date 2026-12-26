@@ -4,35 +4,32 @@ use std::path::PathBuf;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
 pub enum ThemeId {
+    #[serde(alias = "TitaniumCeramic")]
     ObsidianOled,
     LiquidGlass,
-    TitaniumCeramic,
     GraphiteVelvet,
 }
 
 impl ThemeId {
-    pub const ALL: [ThemeId; 4] = [
+    pub const ALL: [ThemeId; 3] = [
         ThemeId::ObsidianOled,
         ThemeId::LiquidGlass,
-        ThemeId::TitaniumCeramic,
         ThemeId::GraphiteVelvet,
     ];
 
     pub fn name(self) -> &'static str {
         match self {
-            ThemeId::ObsidianOled => "Obsidian OLED",
+            ThemeId::ObsidianOled => "Obsidian",
             ThemeId::LiquidGlass => "Liquid Glass",
-            ThemeId::TitaniumCeramic => "Titanium",
             ThemeId::GraphiteVelvet => "Graphite",
         }
     }
 
     pub fn subtitle(self) -> &'static str {
         match self {
-            ThemeId::ObsidianOled => "Pure #000000",
-            ThemeId::LiquidGlass => "GPU Frosted Blur",
-            ThemeId::TitaniumCeramic => "Matte Industrial",
-            ThemeId::GraphiteVelvet => "Warm Editorial",
+            ThemeId::ObsidianOled => "Pure OLED Stealth",
+            ThemeId::LiquidGlass => "Optical Frost Glass",
+            ThemeId::GraphiteVelvet => "Cockpit Blade",
         }
     }
 }
@@ -66,6 +63,7 @@ impl CornerStyle {
         }
     }
 
+    #[allow(dead_code)]
     pub fn label(self) -> &'static str {
         match self {
             Self::Pill => "Fluid Pill",
@@ -87,8 +85,8 @@ impl CornerStyle {
     pub fn expanded_radius(self) -> f32 {
         match self {
             Self::Pill | Self::SplitDual => 24.0,
-            Self::Rounded => 16.0,
-            Self::Architectural => 10.0,
+            Self::Rounded => 18.0,
+            Self::Architectural => 12.0,
             Self::BezelMerge => 22.0,
         }
     }
@@ -96,9 +94,68 @@ impl CornerStyle {
     pub fn collapsed_radius(self, height: f32) -> f32 {
         match self {
             Self::Pill | Self::SplitDual => height * 0.5,
-            Self::Rounded => (height * 0.36).min(13.0),
+            Self::Rounded => (height * 0.38).min(13.0),
             Self::Architectural => 7.0,
             Self::BezelMerge => (height * 0.48).min(14.0),
+        }
+    }
+}
+
+/// Shared concave bezel-ear radius formula used identically across Win32 `SetWindowRgn`,
+/// WinRT GPU `CompositionPathGeometry` blur clipping, and Direct2D vector silhouette rendering.
+pub fn bezel_ear_radius(h: f32, expand_t: f32) -> f32 {
+    let t = expand_t.clamp(0.0, 1.0);
+    let raw = (9.0 + 5.0 * t).min(h * 0.42);
+    if h >= 14.0 {
+        raw.max(5.0)
+    } else {
+        raw.max(2.5)
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default, Serialize, Deserialize)]
+pub enum SplitWingMode {
+    #[default]
+    SmartAuto,
+    Media,
+    Focus,
+    MicAudio,
+    System,
+    Sport,
+}
+
+impl SplitWingMode {
+    pub fn next(self) -> Self {
+        match self {
+            Self::SmartAuto => Self::Media,
+            Self::Media => Self::Focus,
+            Self::Focus => Self::MicAudio,
+            Self::MicAudio => Self::System,
+            Self::System => Self::Sport,
+            Self::Sport => Self::SmartAuto,
+        }
+    }
+
+    pub fn prev(self) -> Self {
+        match self {
+            Self::SmartAuto => Self::Sport,
+            Self::Media => Self::SmartAuto,
+            Self::Focus => Self::Media,
+            Self::MicAudio => Self::Focus,
+            Self::System => Self::MicAudio,
+            Self::Sport => Self::System,
+        }
+    }
+
+    #[allow(dead_code)]
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::SmartAuto => "Smart Auto",
+            Self::Media => "Media Deck",
+            Self::Focus => "Focus Ring",
+            Self::MicAudio => "Mic & Audio",
+            Self::System => "System Pulse",
+            Self::Sport => "Matchday",
         }
     }
 }
@@ -118,6 +175,7 @@ impl CardStyle {
             Self::Sharp => Self::Rounded,
         }
     }
+    #[allow(dead_code)]
     pub fn label(self) -> &'static str {
         match self {
             Self::Rounded => "Rounded",
@@ -128,8 +186,32 @@ impl CardStyle {
     pub fn radius(self) -> f32 {
         match self {
             Self::Rounded => 13.0,
+            Self::Soft => 10.0,
+            Self::Sharp => 6.0,
+        }
+    }
+
+    pub fn control_radius(self, height: f32) -> f32 {
+        match self {
+            Self::Rounded => (height * 0.5).min(14.0),
+            Self::Soft => 7.0_f32.min(height * 0.36),
+            Self::Sharp => 4.5_f32.min(height * 0.32),
+        }
+    }
+
+    pub fn tile_radius(self) -> f32 {
+        match self {
+            Self::Rounded => 11.0,
             Self::Soft => 8.0,
-            Self::Sharp => 4.0,
+            Self::Sharp => 5.0,
+        }
+    }
+
+    pub fn art_radius(self) -> f32 {
+        match self {
+            Self::Rounded => 10.0,
+            Self::Soft => 7.0,
+            Self::Sharp => 4.5,
         }
     }
 }
@@ -149,6 +231,7 @@ impl NotchScale {
             Self::Wide => Self::Compact,
         }
     }
+    #[allow(dead_code)]
     pub fn label(self) -> &'static str {
         match self {
             Self::Compact => "Compact",
@@ -156,25 +239,32 @@ impl NotchScale {
             Self::Wide => "Spacious",
         }
     }
+    pub fn density_subtitle(self) -> &'static str {
+        match self {
+            Self::Compact => "Glance",
+            Self::Standard => "Balanced",
+            Self::Wide => "Command",
+        }
+    }
     pub fn expanded_size(self) -> (f32, f32) {
         match self {
-            Self::Compact => (492.0, 248.0),
+            Self::Compact => (476.0, 240.0),
             Self::Standard => (552.0, 278.0),
-            Self::Wide => (628.0, 316.0),
+            Self::Wide => (652.0, 328.0),
         }
     }
     pub fn ui_scale(self) -> f32 {
         match self {
-            Self::Compact => 0.94,
+            Self::Compact => 0.92,
             Self::Standard => 1.00,
-            Self::Wide => 1.13,
+            Self::Wide => 1.03,
         }
     }
     pub fn idle_width_factor(self) -> f32 {
         match self {
-            Self::Compact => 0.94,
+            Self::Compact => 0.90,
             Self::Standard => 1.00,
-            Self::Wide => 1.10,
+            Self::Wide => 1.18,
         }
     }
 }
@@ -184,18 +274,17 @@ pub enum AccentId {
     Silver,
     Emerald,
     IceBlue,
+    #[serde(alias = "RoyalGold")]
     Amber,
-    RoyalGold,
     Crimson,
 }
 
 impl AccentId {
-    pub const ALL: [AccentId; 6] = [
+    pub const ALL: [AccentId; 5] = [
         AccentId::Silver,
         AccentId::Emerald,
         AccentId::IceBlue,
         AccentId::Amber,
-        AccentId::RoyalGold,
         AccentId::Crimson,
     ];
 
@@ -205,19 +294,18 @@ impl AccentId {
             AccentId::Emerald => "Emerald",
             AccentId::IceBlue => "Ice",
             AccentId::Amber => "Amber",
-            AccentId::RoyalGold => "Gold",
             AccentId::Crimson => "Crimson",
         }
     }
 
+    #[allow(dead_code)]
     pub fn rgb(self) -> (f32, f32, f32) {
         match self {
             AccentId::Silver => (0.91, 0.93, 0.96),
             AccentId::Emerald => (0.16, 0.84, 0.56),
             AccentId::IceBlue => (0.28, 0.68, 0.99),
-            AccentId::Amber => (0.97, 0.64, 0.18),
-            AccentId::RoyalGold => (0.92, 0.78, 0.38),
-            AccentId::Crimson => (0.91, 0.22, 0.29),
+            AccentId::Amber => (0.97, 0.62, 0.16),
+            AccentId::Crimson => (0.93, 0.24, 0.31),
         }
     }
 }
@@ -246,6 +334,7 @@ impl IdleStyle {
         }
     }
 
+    #[allow(dead_code)]
     pub fn label(self) -> &'static str {
         match self {
             Self::Smart => "Smart Auto",
@@ -282,6 +371,7 @@ impl TabId {
         TabId::Notes,
     ];
 
+    #[allow(dead_code)]
     pub fn label(self) -> &'static str {
         match self {
             TabId::Media => "Media",
@@ -308,7 +398,7 @@ impl QuickAppSlot {
     }
 }
 
-pub const QUICK_APP_SLOTS: usize = 4;
+pub const QUICK_APP_SLOTS: usize = 6;
 
 fn default_quick_apps() -> Vec<QuickAppSlot> {
     let terminal_path = std::env::var_os("LOCALAPPDATA")
@@ -357,6 +447,8 @@ pub struct OnyxConfig {
     pub accent: AccentId,
     pub border_level: u8, // 0=Off, 1=Subtle, 2=Crisp
     pub idle_style: IdleStyle,
+    #[serde(default)]
+    pub split_wing_mode: SplitWingMode,
     pub use_24h_clock: bool,
     pub show_clock_seconds: bool,
     pub top_margin_px: i32,
@@ -394,6 +486,22 @@ pub struct OnyxConfig {
     // System tab customizable quick-launch app slots (4 slots)
     #[serde(default = "default_quick_apps")]
     pub quick_apps: Vec<QuickAppSlot>,
+
+    // Focus Studio settings
+    #[serde(default = "default_focus_daily_goal_mins")]
+    pub focus_daily_goal_mins: u32,
+    #[serde(default = "default_true")]
+    pub focus_pill_liquid_bar: bool, // true = draining color notch bar; false = numeric countdown
+    #[serde(default = "default_true")]
+    pub focus_chime_enabled: bool,
+}
+
+fn default_focus_daily_goal_mins() -> u32 {
+    120
+}
+
+fn default_true() -> bool {
+    true
 }
 
 fn default_tab_order() -> Vec<TabId> {
@@ -410,6 +518,7 @@ impl Default for OnyxConfig {
             accent: AccentId::Silver,
             border_level: 1,
             idle_style: IdleStyle::Smart,
+            split_wing_mode: SplitWingMode::SmartAuto,
             use_24h_clock: false,
             show_clock_seconds: false,
             top_margin_px: 6,
@@ -439,6 +548,9 @@ impl Default for OnyxConfig {
             sport_remind_15m: true,
 
             quick_apps: default_quick_apps(),
+            focus_daily_goal_mins: default_focus_daily_goal_mins(),
+            focus_pill_liquid_bar: true,
+            focus_chime_enabled: true,
         }
     }
 }
@@ -460,7 +572,8 @@ impl OnyxConfig {
     pub fn load() -> Self {
         let path = Self::config_path();
         if let Ok(raw) = fs::read_to_string(&path) {
-            if let Ok(mut cfg) = serde_json::from_str::<OnyxConfig>(&raw) {
+            let clean = raw.trim_start_matches('\u{feff}');
+            if let Ok(mut cfg) = serde_json::from_str::<OnyxConfig>(clean) {
                 // Auto-migrate broken legacy ESPN preset IDs if stored
                 if cfg.sport_team_id == "928" {
                     cfg.sport_team_id = "817".to_string();
@@ -520,6 +633,17 @@ impl OnyxConfig {
             5..=7 => "Float 6px",
             _ => "Airy 10px",
         }
+    }
+
+    pub fn cycle_focus_daily_goal(&mut self) {
+        self.focus_daily_goal_mins = match self.focus_daily_goal_mins {
+            0..=59 => 60,
+            60..=89 => 90,
+            90..=119 => 120,
+            120..=179 => 180,
+            180..=239 => 240,
+            _ => 60,
+        };
     }
 
     pub fn normalize_quick_apps(&mut self) {

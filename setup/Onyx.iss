@@ -1,5 +1,5 @@
 #ifndef AppVersion
-  #define AppVersion "4.3.1"
+  #define AppVersion "4.4.0"
 #endif
 #ifndef BuildRoot
   #define BuildRoot "..\target\release"

@@ -1,7 +1,7 @@
 use crate::icons::{extract_exe_icon, extract_wasapi_icon_path, IconBuffer};
 use std::collections::{HashMap, HashSet};
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{mpsc, Arc};
 use windows::core::{implement, Interface, GUID, PCWSTR, PWSTR};
 use windows::Win32::Devices::FunctionDiscovery::PKEY_Device_FriendlyName;
 use windows::Win32::Foundation::{CloseHandle, S_OK};
@@ -15,7 +15,10 @@ use windows::Win32::Media::Audio::{
     IMMNotificationClient, IMMNotificationClient_Impl, ISimpleAudioVolume, MMDeviceEnumerator,
     AUDIO_VOLUME_NOTIFICATION_DATA, DEVICE_STATE, DEVICE_STATE_ACTIVE,
 };
-use windows::Win32::System::Com::{CoCreateInstance, CoTaskMemFree, CLSCTX_ALL, STGM_READ};
+use windows::Win32::System::Com::{
+    CoCreateInstance, CoInitializeEx, CoTaskMemFree, CoUninitialize, CLSCTX_ALL,
+    COINIT_MULTITHREADED, STGM_READ,
+};
 use windows::Win32::System::Threading::{
     OpenProcess, QueryFullProcessImageNameW, PROCESS_NAME_FORMAT, PROCESS_QUERY_LIMITED_INFORMATION,
 };
@@ -125,6 +128,14 @@ pub struct AudioEngine {
     pub is_virtual_cable: bool,
     /// Independent per-app levels `(user_vol, user_muted)` preserved underneath virtual-cable master scaling.
     app_levels: HashMap<String, (f32, bool)>,
+    /// Sleeping MTA background worker applying capture mute across all endpoints with 0ms UI latency & 0.0% idle CPU.
+    mic_tx: mpsc::Sender<(u64, bool)>,
+    /// Monotonic sequence number of latest UI mic mute request.
+    mic_req_seq: u64,
+    /// Latest request sequence completed by the background mic worker (prevents stale poll bounce on unmute!).
+    mic_done_seq: Arc<AtomicU64>,
+    /// True when Onyx actively enforces global microphone mute across all capture endpoints.
+    mic_mute_override: bool,
     /// Smoothed per-app meter peaks keyed by app key.
     app_peaks: HashMap<String, f32>,
     /// Lightweight PID -> `(key, pretty_name, full_exe_path)` cache.
@@ -149,6 +160,97 @@ pub struct AudioEngine {
 }
 
 impl AudioEngine {
+    /// Offline deterministic audio fixture for headless `--snapshot` visual rendering (zero COM/WASAPI I/O).
+    pub fn mock_for_snapshot(mic_muted: bool) -> Self {
+        let (mic_tx, _mic_rx) = mpsc::channel();
+        Self {
+            enumerator: None,
+            _notifier: None,
+            device_dirty: Arc::new(AtomicBool::new(false)),
+            render_vol: None,
+            render_vol_cb: None,
+            render_meter: None,
+            session_mgr: None,
+            vol_changed_flag: Arc::new(AtomicBool::new(false)),
+            mic_vol: None,
+            is_virtual_cable: false,
+            app_levels: HashMap::new(),
+            mic_tx,
+            mic_req_seq: 0,
+            mic_done_seq: Arc::new(AtomicU64::new(0)),
+            mic_mute_override: mic_muted,
+            app_peaks: HashMap::new(),
+            pid_cache: HashMap::new(),
+            app_icons: HashMap::new(),
+            icon_attempted: HashSet::new(),
+            icons_version: 0,
+            volume: 0.68,
+            muted: false,
+            mic_muted,
+            active_output_name: "Studio Headphones".to_string(),
+            active_output_id: "mock-headphones".to_string(),
+            outputs: vec![
+                AudioOutputDevice {
+                    id: "mock-headphones".to_string(),
+                    name: "Studio Headphones".to_string(),
+                    short_name: "Studio Headphones".to_string(),
+                    is_default: true,
+                },
+                AudioOutputDevice {
+                    id: "mock-speakers".to_string(),
+                    name: "Studio Monitors (Realtek)".to_string(),
+                    short_name: "Studio Monitors".to_string(),
+                    is_default: false,
+                },
+                AudioOutputDevice {
+                    id: "mock-dac".to_string(),
+                    name: "USB-C Reference DAC".to_string(),
+                    short_name: "Reference DAC".to_string(),
+                    is_default: false,
+                },
+            ],
+            sessions: vec![
+                AppAudioSession {
+                    key: "spotify.exe".to_string(),
+                    name: "Spotify".to_string(),
+                    monogram: "SP".to_string(),
+                    badge_hex: 0x1DB954,
+                    volume: 0.85,
+                    muted: false,
+                    peak: 0.62,
+                    active: true,
+                    is_system: false,
+                },
+                AppAudioSession {
+                    key: "brave.exe".to_string(),
+                    name: "Brave".to_string(),
+                    monogram: "BR".to_string(),
+                    badge_hex: 0xFB542B,
+                    volume: 0.72,
+                    muted: false,
+                    peak: 0.24,
+                    active: true,
+                    is_system: false,
+                },
+                AppAudioSession {
+                    key: "discord.exe".to_string(),
+                    name: "Discord".to_string(),
+                    monogram: "DC".to_string(),
+                    badge_hex: 0x5865F2,
+                    volume: 0.60,
+                    muted: false,
+                    peak: 0.08,
+                    active: false,
+                    is_system: false,
+                },
+            ],
+            live_peak: 0.58,
+            eq_bars: [0.42, 0.78, 0.91, 0.64, 0.35],
+            last_vol_commit: None,
+            last_app_vol_commit: None,
+        }
+    }
+
     pub fn new() -> Self {
         let device_dirty = Arc::new(AtomicBool::new(true));
         let vol_changed_flag = Arc::new(AtomicBool::new(false));
@@ -167,6 +269,9 @@ impl AudioEngine {
             }
         }
 
+        let mic_done_seq = Arc::new(AtomicU64::new(0));
+        let mic_tx = spawn_mic_worker(Arc::clone(&mic_done_seq));
+
         let mut engine = Self {
             enumerator,
             _notifier: notifier,
@@ -179,6 +284,10 @@ impl AudioEngine {
             mic_vol: None,
             is_virtual_cable: false,
             app_levels: HashMap::new(),
+            mic_tx,
+            mic_req_seq: 0,
+            mic_done_seq,
+            mic_mute_override: false,
             app_peaks: HashMap::new(),
             pid_cache: HashMap::new(),
             app_icons: HashMap::new(),
@@ -301,13 +410,21 @@ impl AudioEngine {
                 }
             }
 
-            // 3. Default Capture endpoint (for instant Mic Mute toggle)
+            // 3. Default Capture endpoint (for external mic mute sync)
             if let Ok(mic) = en.GetDefaultAudioEndpoint(eCapture, eConsole) {
                 if let Ok(mvol) = mic.Activate::<IAudioEndpointVolume>(CLSCTX_ALL, None) {
-                    self.mic_muted = mvol.GetMute().map(|b| b.as_bool()).unwrap_or(false);
+                    if !self.mic_mute_override
+                        && self.mic_done_seq.load(Ordering::Acquire) >= self.mic_req_seq
+                    {
+                        self.mic_muted = mvol.GetMute().map(|b| b.as_bool()).unwrap_or(false);
+                    }
                     self.mic_vol = Some(mvol);
                 }
             }
+        }
+        if self.mic_mute_override {
+            self.enforce_mic_mute_override();
+            self.mic_muted = true;
         }
         self.refresh_sessions();
     }
@@ -622,6 +739,16 @@ impl AudioEngine {
         }
     }
 
+    /// Re-enforces global mic mute override asynchronously on the sleeping MTA mic worker
+    /// so apps/games/Discord cannot unmute a capture endpoint behind your back (0ms UI latency!).
+    pub fn enforce_mic_mute_override(&mut self) {
+        if self.mic_mute_override && self.mic_done_seq.load(Ordering::Acquire) >= self.mic_req_seq {
+            self.mic_req_seq = self.mic_req_seq.wrapping_add(1);
+            let _ = self.mic_tx.send((self.mic_req_seq, true));
+            self.mic_muted = true;
+        }
+    }
+
     fn apply_master_to_all_sessions(&mut self) {
         if !self.is_virtual_cable {
             return;
@@ -806,10 +933,17 @@ impl AudioEngine {
                 }
             }
         }
-        if let Some(ref mic) = self.mic_vol {
-            unsafe {
-                if let Ok(m) = mic.GetMute() {
-                    self.mic_muted = m.as_bool();
+        if self.mic_mute_override {
+            self.mic_muted = true;
+        } else if self.mic_done_seq.load(Ordering::Acquire) >= self.mic_req_seq {
+            if let Some(ref mic) = self.mic_vol {
+                unsafe {
+                    if let Ok(m) = mic.GetMute() {
+                        let next_m = m.as_bool();
+                        if next_m != self.mic_muted {
+                            self.mic_muted = next_m;
+                        }
+                    }
                 }
             }
         }
@@ -929,13 +1063,11 @@ impl AudioEngine {
 
     pub fn toggle_mic_mute(&mut self) {
         let next = !self.mic_muted;
-        if let Some(ref mic) = self.mic_vol {
-            unsafe {
-                if mic.SetMute(next, std::ptr::null()).is_ok() {
-                    self.mic_muted = next;
-                }
-            }
-        }
+        self.mic_mute_override = next;
+        self.mic_muted = next;
+        self.mic_req_seq = self.mic_req_seq.wrapping_add(1);
+        // Dispatch immediately to sleeping MTA mic worker (0.001ms UI click, never stalls on Bluetooth/USB endpoints!)
+        let _ = self.mic_tx.send((self.mic_req_seq, next));
     }
 
     /// Cycle to the next active Windows playback device (e.g. Headphones <-> Speakers / Monitor).
@@ -965,6 +1097,21 @@ impl AudioEngine {
 
     pub fn short_active_output(&self) -> String {
         prettify_audio_name(&self.active_output_name)
+    }
+
+    pub fn active_output_kind(&self) -> &'static str {
+        let low = self.active_output_name.to_ascii_lowercase();
+        if low.contains("cable") || low.contains("vb-audio") || low.contains("voicemeeter") || low.contains("virtual") {
+            "Virtual"
+        } else if low.contains("bluetooth") || low.contains("airpods") || low.contains("buds") || low.contains("bose") || low.contains("sony wh") {
+            "Bluetooth"
+        } else if low.contains("headphone") || low.contains("headset") || low.contains("crusher") || low.contains("earphone") || low.contains("hyperx") || low.contains("steelseries") || low.contains("razer") || low.contains("logitech") {
+            "Headset"
+        } else if low.contains("nvidia") || low.contains("hdmi") || low.contains("displayport") || low.contains("monitor") || low.contains("amd high definition") {
+            "Display"
+        } else {
+            "Speakers"
+        }
     }
 }
 
@@ -1075,14 +1222,114 @@ unsafe fn read_friendly_name(dev: &windows::Win32::Media::Audio::IMMDevice) -> O
 
 pub fn prettify_audio_name(full: &str) -> String {
     let low = full.to_ascii_lowercase();
-    if low.contains("realtek") && !low.contains("headphone") {
-        "Speakers".into()
-    } else {
-        let base = full.split('(').next().unwrap_or(full).trim();
-        if base.is_empty() {
-            full.trim().to_string()
-        } else {
-            base.to_string()
+    if low.contains("realtek") && !low.contains("headphone") && !low.contains("headset") {
+        return "Speakers".into();
+    }
+    let mut base = full.split('(').next().unwrap_or(full).trim();
+    // Strip ugly Windows numeric enumeration prefixes like "2- " or "3- "
+    if base.len() > 3 {
+        let bytes = base.as_bytes();
+        if bytes[0].is_ascii_digit() && bytes[1] == b'-' && bytes[2] == b' ' {
+            base = base[3..].trim();
         }
     }
+    // Strip noisy driver suffixes
+    for suffix in [
+        " High Definition Audio",
+        " Audio Device",
+        " Stereo",
+        " Hands-Free",
+    ] {
+        if let Some(stripped) = base.strip_suffix(suffix) {
+            base = stripped.trim();
+        }
+    }
+    if base.is_empty() {
+        full.trim().to_string()
+    } else {
+        base.to_string()
+    }
+}
+
+/// Spawns a sleeping MTA background worker that enforces global capture-endpoint mute/unmute
+/// across all active Windows microphones with 0ms UI click latency and 0.0% idle CPU.
+fn spawn_mic_worker(done_seq: Arc<AtomicU64>) -> mpsc::Sender<(u64, bool)> {
+    let (tx, rx) = mpsc::channel::<(u64, bool)>();
+    let _ = std::thread::Builder::new()
+        .name("onyx-mic-worker".into())
+        .spawn(move || unsafe {
+            let com_ok = CoInitializeEx(None, COINIT_MULTITHREADED).is_ok();
+            let enumerator: Option<IMMDeviceEnumerator> =
+                CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL).ok();
+            let mut saved_mutes: HashMap<String, bool> = HashMap::new();
+
+            while let Ok((mut seq, mut mute)) = rx.recv() {
+                // Coalesce rapid double-clicks cleanly into the latest requested state
+                while let Ok((newer_seq, newer_mute)) = rx.try_recv() {
+                    seq = newer_seq;
+                    mute = newer_mute;
+                }
+                if let Some(ref en) = enumerator {
+                    let default_cap_id = en
+                        .GetDefaultAudioEndpoint(eCapture, eConsole)
+                        .ok()
+                        .and_then(|d| {
+                            d.GetId().ok().map(|p| {
+                                let s = pwstr_to_string(p);
+                                CoTaskMemFree(Some(p.0 as *const _));
+                                s
+                            })
+                        })
+                        .unwrap_or_default();
+
+                    if let Ok(col) = en.EnumAudioEndpoints(eCapture, DEVICE_STATE_ACTIVE) {
+                        let count = col.GetCount().unwrap_or(0);
+                        for i in 0..count {
+                            let Ok(dev) = col.Item(i) else { continue };
+                            let id = dev
+                                .GetId()
+                                .ok()
+                                .map(|p| {
+                                    let s = pwstr_to_string(p);
+                                    CoTaskMemFree(Some(p.0 as *const _));
+                                    s
+                                })
+                                .unwrap_or_default();
+                            let is_default = !default_cap_id.is_empty()
+                                && id.eq_ignore_ascii_case(&default_cap_id);
+
+                            if let Ok(ep_vol) =
+                                dev.Activate::<IAudioEndpointVolume>(CLSCTX_ALL, None)
+                            {
+                                if mute {
+                                    if !id.is_empty() && !saved_mutes.contains_key(&id) {
+                                        let prev =
+                                            ep_vol.GetMute().map(|b| b.as_bool()).unwrap_or(false);
+                                        saved_mutes.insert(id.clone(), prev);
+                                    }
+                                    let _ = ep_vol.SetMute(true, std::ptr::null());
+                                } else {
+                                    let restore_muted = if is_default {
+                                        false
+                                    } else {
+                                        saved_mutes.get(&id).copied().unwrap_or(false)
+                                    };
+                                    let _ = ep_vol.SetMute(restore_muted, std::ptr::null());
+                                }
+                            }
+                        }
+                    }
+                    if !mute {
+                        saved_mutes.clear();
+                    }
+                }
+                done_seq.store(seq, Ordering::Release);
+            }
+
+            drop(enumerator);
+            if com_ok {
+                CoUninitialize();
+            }
+        });
+    tx
 }

@@ -10,10 +10,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 use windows::core::PCWSTR;
 use windows::Win32::Foundation::FILETIME;
-use windows::Win32::NetworkManagement::IpHelper::{
-    FreeMibTable, GetIfTable2, MIB_IF_TABLE2,
-};
-use windows::Win32::NetworkManagement::Ndis::IfOperStatusUp;
+use windows::Win32::Storage::FileSystem::GetDiskFreeSpaceExW;
 use windows::Win32::System::Com::{
     CoCreateInstance, CoInitializeEx, CoUninitialize, CLSCTX_INPROC_SERVER,
     COINIT_APARTMENTTHREADED,
@@ -21,7 +18,9 @@ use windows::Win32::System::Com::{
 use windows::Win32::System::Power::{
     SetThreadExecutionState, ES_CONTINUOUS, ES_DISPLAY_REQUIRED, ES_SYSTEM_REQUIRED,
 };
-use windows::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX};
+use windows::Win32::System::SystemInformation::{
+    GetTickCount64, GlobalMemoryStatusEx, MEMORYSTATUSEX,
+};
 use windows::Win32::System::Threading::GetSystemTimes;
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYEVENTF_KEYUP, VK_LWIN, VK_S,
@@ -38,39 +37,72 @@ const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
 #[derive(Clone, Debug)]
 pub struct SystemSnapshot {
+    pub data_version: u64,
     pub cpu_pct: f32,
-    pub cpu_history: [f32; 24],
+    pub cpu_history: [u8; 16],
+    pub cpu_history_len: u8,
+    pub uptime_secs: u64,
     pub ram_used_gb: f32,
     pub ram_total_gb: f32,
     pub ram_pct: f32,
+    pub disk_drive: String,
+    pub disk_used_pct: f32,
+    pub disk_free_gb: f32,
+    pub disk_total_gb: f32,
     pub gpu_temp_c: Option<u32>,
     pub gpu_util_pct: Option<u32>,
-    pub gpu_history: [f32; 24],
     pub gpu_vram_used_gb: Option<f32>,
     pub gpu_vram_total_gb: Option<f32>,
-    pub net_down_kbps: f32,
-    pub net_up_kbps: f32,
-    pub net_history: [f32; 20],
     pub caffeine_on: bool,
 }
 
 impl Default for SystemSnapshot {
     fn default() -> Self {
         Self {
+            data_version: 0,
             cpu_pct: 0.0,
-            cpu_history: [0.0; 24],
+            cpu_history: [0; 16],
+            cpu_history_len: 0,
+            uptime_secs: 0,
             ram_used_gb: 0.0,
             ram_total_gb: 32.0,
             ram_pct: 0.0,
+            disk_drive: "C:".to_string(),
+            disk_used_pct: 0.0,
+            disk_free_gb: 0.0,
+            disk_total_gb: 0.0,
             gpu_temp_c: None,
             gpu_util_pct: None,
-            gpu_history: [0.0; 24],
             gpu_vram_used_gb: None,
             gpu_vram_total_gb: None,
-            net_down_kbps: 0.0,
-            net_up_kbps: 0.0,
-            net_history: [0.0; 20],
             caffeine_on: false,
+        }
+    }
+}
+
+impl SystemSnapshot {
+    pub fn push_cpu_sample(&mut self, pct: f32) {
+        let v = pct.round().clamp(0.0, 100.0) as u8;
+        if (self.cpu_history_len as usize) < self.cpu_history.len() {
+            self.cpu_history[self.cpu_history_len as usize] = v;
+            self.cpu_history_len += 1;
+        } else {
+            self.cpu_history.copy_within(1.., 0);
+            self.cpu_history[self.cpu_history.len() - 1] = v;
+        }
+    }
+
+    pub fn format_uptime(&self) -> String {
+        let s = self.uptime_secs;
+        let days = s / 86_400;
+        let hrs = (s % 86_400) / 3600;
+        let mins = (s % 3600) / 60;
+        if days > 0 {
+            format!("Up {}d {}h", days, hrs)
+        } else if hrs > 0 {
+            format!("Up {}h {:02}m", hrs, mins)
+        } else {
+            format!("Up {}m", mins.max(1))
         }
     }
 }
@@ -117,11 +149,19 @@ pub fn spawn_system_worker(
     let (wake_tx, wake_rx) = mpsc::channel::<()>();
     thread::spawn(move || {
         let mut prev_cpu = read_cpu_times();
-        let mut prev_net = read_net_bytes();
-        let mut prev_net_at = Instant::now();
-        let mut history = [0.0_f32; 24];
-        let mut gpu_history = [0.0_f32; 24];
-        let mut net_history = [0.0_f32; 20];
+        let initial_disk = read_system_drive_gb();
+        let (init_ram_used, init_ram_total, init_ram_pct) = read_ram_gb();
+        if let Ok(mut g) = shared.lock() {
+            g.ram_used_gb = init_ram_used;
+            g.ram_total_gb = init_ram_total;
+            g.ram_pct = init_ram_pct;
+            g.disk_drive = initial_disk.0.clone();
+            g.disk_used_pct = initial_disk.1;
+            g.disk_free_gb = initial_disk.2;
+            g.disk_total_gb = initial_disk.3;
+        }
+        let mut last_disk_poll: Option<Instant> = Some(Instant::now());
+        let mut cached_disk: (String, f32, f32, f32) = initial_disk;
         let mut last_gpu_poll: Option<Instant> = None;
         let mut cached_gpu: (Option<u32>, Option<u32>, Option<f32>, Option<f32>) =
             (None, None, None, None);
@@ -150,28 +190,29 @@ pub fn spawn_system_worker(
             let (ram_used, ram_total, ram_pct) = read_ram_gb();
 
             if full_active {
-                history.rotate_left(1);
-                history[23] = cpu_pct;
+                // Pure Win32 disk free space query (~0.01ms, 0 MB RAM), cached for 15s
+                if last_disk_poll
+                    .map(|t| t.elapsed() >= Duration::from_secs(15))
+                    .unwrap_or(true)
+                {
+                    cached_disk = read_system_drive_gb();
+                    last_disk_poll = Some(Instant::now());
+                }
 
-                let cur_net = read_net_bytes();
-                let dt = prev_net_at.elapsed().as_secs_f32().max(0.1);
-                prev_net_at = Instant::now();
-                let down_kbps = (cur_net.0.saturating_sub(prev_net.0) as f32 / 1024.0) / dt;
-                let up_kbps = (cur_net.1.saturating_sub(prev_net.1) as f32 / 1024.0) / dt;
-                prev_net = cur_net;
-
-                // Publish instant CPU + RAM + Net BEFORE nvidia-smi runs so System tab is never blank!
-                net_history.rotate_left(1);
-                net_history[19] = down_kbps + up_kbps;
+                // Publish instant CPU + RAM + Storage BEFORE nvidia-smi runs so System tab is never blank!
+                let up_secs = unsafe { GetTickCount64() / 1000 };
                 if let Ok(mut g) = shared.lock() {
                     g.cpu_pct = cpu_pct;
-                    g.cpu_history = history;
+                    g.push_cpu_sample(cpu_pct);
+                    g.uptime_secs = up_secs;
                     g.ram_used_gb = ram_used;
                     g.ram_total_gb = ram_total;
                     g.ram_pct = ram_pct;
-                    g.net_down_kbps = down_kbps;
-                    g.net_up_kbps = up_kbps;
-                    g.net_history = net_history;
+                    g.disk_drive = cached_disk.0.clone();
+                    g.disk_used_pct = cached_disk.1;
+                    g.disk_free_gb = cached_disk.2;
+                    g.disk_total_gb = cached_disk.3;
+                    g.data_version = g.data_version.wrapping_add(1);
                 }
 
                 // Poll GPU via zero-RAM nvidia-smi at most once every 2.0s ONLY while System tab is open!
@@ -181,25 +222,33 @@ pub fn spawn_system_worker(
                 }
 
                 let (gpu_temp_c, gpu_util_pct, gpu_vram_used_gb, gpu_vram_total_gb) = cached_gpu;
-                gpu_history.rotate_left(1);
-                gpu_history[23] = gpu_util_pct.unwrap_or(0) as f32;
 
                 if let Ok(mut g) = shared.lock() {
+                    let changed = g.gpu_temp_c != gpu_temp_c
+                        || g.gpu_util_pct != gpu_util_pct
+                        || g.gpu_vram_used_gb != gpu_vram_used_gb
+                        || g.gpu_vram_total_gb != gpu_vram_total_gb;
                     g.gpu_temp_c = gpu_temp_c;
                     g.gpu_util_pct = gpu_util_pct;
-                    g.gpu_history = gpu_history;
                     g.gpu_vram_used_gb = gpu_vram_used_gb;
                     g.gpu_vram_total_gb = gpu_vram_total_gb;
+                    if changed {
+                        g.data_version = g.data_version.wrapping_add(1);
+                    }
                 }
                 let _ = wake_rx.recv_timeout(Duration::from_millis(950));
                 while wake_rx.try_recv().is_ok() {}
             } else {
                 // Ultra-light SystemPulse idle pill mode: pure Win32 CPU + RAM only (~0.00% CPU, 0 MB extra!)
+                let up_secs = unsafe { GetTickCount64() / 1000 };
                 if let Ok(mut g) = shared.lock() {
                     g.cpu_pct = cpu_pct;
+                    g.push_cpu_sample(cpu_pct);
+                    g.uptime_secs = up_secs;
                     g.ram_used_gb = ram_used;
                     g.ram_total_gb = ram_total;
                     g.ram_pct = ram_pct;
+                    g.data_version = g.data_version.wrapping_add(1);
                 }
                 let _ = wake_rx.recv_timeout(Duration::from_millis(1800));
                 while wake_rx.try_recv().is_ok() {}
@@ -254,28 +303,34 @@ fn read_ram_gb() -> (f32, f32, f32) {
     (0.0, 32.0, 0.0)
 }
 
-fn read_net_bytes() -> (u64, u64) {
+fn read_system_drive_gb() -> (String, f32, f32, f32) {
+    let drive = std::env::var("SystemDrive")
+        .ok()
+        .filter(|s| s.len() >= 2)
+        .unwrap_or_else(|| "C:".to_string());
+    let root_w: Vec<u16> = format!("{}\\\0", drive).encode_utf16().collect();
+    let mut free_avail: u64 = 0;
+    let mut total_bytes: u64 = 0;
+    let mut total_free: u64 = 0;
     unsafe {
-        let mut table: *mut MIB_IF_TABLE2 = std::ptr::null_mut();
-        if GetIfTable2(&mut table).is_err() || table.is_null() {
-            return (0, 0);
+        if GetDiskFreeSpaceExW(
+            PCWSTR(root_w.as_ptr()),
+            Some(&mut free_avail),
+            Some(&mut total_bytes),
+            Some(&mut total_free),
+        )
+        .is_ok()
+            && total_bytes > 0
+        {
+            let total_gb = total_bytes as f64 / 1_073_741_824.0;
+            let free_gb = free_avail as f64 / 1_073_741_824.0;
+            let used_pct = ((total_bytes.saturating_sub(free_avail)) as f64 / total_bytes as f64
+                * 100.0)
+                .clamp(0.0, 100.0) as f32;
+            return (drive, used_pct, free_gb as f32, total_gb as f32);
         }
-        let count = (*table).NumEntries as usize;
-        let rows = std::slice::from_raw_parts((*table).Table.as_ptr(), count);
-        let mut rx = 0u64;
-        let mut tx = 0u64;
-        for r in rows {
-            if r.OperStatus == IfOperStatusUp
-                && r.Type != 24
-                && r.InterfaceAndOperStatusFlags._bitfield & 0x01 != 0
-            {
-                rx = rx.saturating_add(r.InOctets);
-                tx = tx.saturating_add(r.OutOctets);
-            }
-        }
-        FreeMibTable(table as *const _);
-        (rx, tx)
     }
+    (drive, 0.0, 0.0, 0.0)
 }
 
 pub fn set_caffeine(enabled: bool) {
@@ -448,14 +503,6 @@ pub fn trigger_snip() {
             make(VK_LWIN.0, true),
         ];
         let _ = SendInput(&inputs, std::mem::size_of::<INPUT>() as i32);
-    }
-}
-
-pub fn format_net_speed(kbps: f32) -> String {
-    if kbps >= 1024.0 {
-        format!("{:.1} MB/s", kbps / 1024.0)
-    } else {
-        format!("{:.0} KB/s", kbps.max(0.0))
     }
 }
 

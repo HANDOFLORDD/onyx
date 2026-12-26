@@ -1,6 +1,6 @@
 [package]
 name = "onyx"
-version = "4.3.2"
+version = "4.4.0"
 edition = "2021"
 license = "GPL-3.0-or-later"
 repository = "https://github.com/HANDOFLORDD/onyx"
@@ -20,6 +20,7 @@ features = [
     "Foundation",
     "Foundation_Collections",
     "Foundation_Numerics",
+    "Graphics",
     "Graphics_Effects",
     "Media",
     "Media_Control",
