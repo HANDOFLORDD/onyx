@@ -35,6 +35,7 @@ pub struct ClubPreset {
     pub name: &'static str,
     pub abbr: &'static str,
     pub group: u8, // 0=Football, 1=NBA, 2=NFL, 3=NHL, 4=MLB
+    pub color_hex: u32,
 }
 
 pub fn sport_logo_key(league_slug: &str, team_id: &str) -> String {
@@ -57,50 +58,50 @@ pub fn sport_display_label(sport_slug: &str, league_slug: &str) -> &'static str 
 
 pub const CLUB_PRESETS: &[ClubPreset] = &[
     // 0: Football / Soccer (World Giants — search finds any club worldwide!)
-    ClubPreset { sport_slug: "soccer", league_slug: "all", id: "86", name: "Real Madrid", abbr: "RMA", group: 0 },
-    ClubPreset { sport_slug: "soccer", league_slug: "all", id: "83", name: "Barcelona", abbr: "BAR", group: 0 },
-    ClubPreset { sport_slug: "soccer", league_slug: "all", id: "382", name: "Man City", abbr: "MCI", group: 0 },
-    ClubPreset { sport_slug: "soccer", league_slug: "all", id: "359", name: "Arsenal", abbr: "ARS", group: 0 },
-    ClubPreset { sport_slug: "soccer", league_slug: "all", id: "364", name: "Liverpool", abbr: "LIV", group: 0 },
-    ClubPreset { sport_slug: "soccer", league_slug: "all", id: "132", name: "Bayern Munich", abbr: "BAY", group: 0 },
-    ClubPreset { sport_slug: "soccer", league_slug: "all", id: "160", name: "PSG", abbr: "PSG", group: 0 },
-    ClubPreset { sport_slug: "soccer", league_slug: "all", id: "817", name: "Al-Nassr", abbr: "NSR", group: 0 },
+    ClubPreset { sport_slug: "soccer", league_slug: "all", id: "86", name: "Real Madrid", abbr: "RMA", group: 0, color_hex: 0xD4AF37 },
+    ClubPreset { sport_slug: "soccer", league_slug: "all", id: "83", name: "Barcelona", abbr: "BAR", group: 0, color_hex: 0xA50044 },
+    ClubPreset { sport_slug: "soccer", league_slug: "all", id: "382", name: "Man City", abbr: "MCI", group: 0, color_hex: 0x6CABDD },
+    ClubPreset { sport_slug: "soccer", league_slug: "all", id: "359", name: "Arsenal", abbr: "ARS", group: 0, color_hex: 0xEF0107 },
+    ClubPreset { sport_slug: "soccer", league_slug: "all", id: "364", name: "Liverpool", abbr: "LIV", group: 0, color_hex: 0xC8102E },
+    ClubPreset { sport_slug: "soccer", league_slug: "all", id: "132", name: "Bayern Munich", abbr: "BAY", group: 0, color_hex: 0xDC052D },
+    ClubPreset { sport_slug: "soccer", league_slug: "all", id: "160", name: "PSG", abbr: "PSG", group: 0, color_hex: 0x1D4ED8 },
+    ClubPreset { sport_slug: "soccer", league_slug: "all", id: "817", name: "Al-Nassr", abbr: "NSR", group: 0, color_hex: 0xFACC15 },
     // 1: NBA Basketball (verified live ESPN IDs)
-    ClubPreset { sport_slug: "basketball", league_slug: "nba", id: "13", name: "Lakers", abbr: "LAL", group: 1 },
-    ClubPreset { sport_slug: "basketball", league_slug: "nba", id: "2", name: "Celtics", abbr: "BOS", group: 1 },
-    ClubPreset { sport_slug: "basketball", league_slug: "nba", id: "9", name: "Warriors", abbr: "GS", group: 1 },
-    ClubPreset { sport_slug: "basketball", league_slug: "nba", id: "7", name: "Nuggets", abbr: "DEN", group: 1 },
-    ClubPreset { sport_slug: "basketball", league_slug: "nba", id: "15", name: "Bucks", abbr: "MIL", group: 1 },
-    ClubPreset { sport_slug: "basketball", league_slug: "nba", id: "14", name: "Heat", abbr: "MIA", group: 1 },
-    ClubPreset { sport_slug: "basketball", league_slug: "nba", id: "6", name: "Mavericks", abbr: "DAL", group: 1 },
-    ClubPreset { sport_slug: "basketball", league_slug: "nba", id: "18", name: "Knicks", abbr: "NY", group: 1 },
+    ClubPreset { sport_slug: "basketball", league_slug: "nba", id: "13", name: "Lakers", abbr: "LAL", group: 1, color_hex: 0xFDB927 },
+    ClubPreset { sport_slug: "basketball", league_slug: "nba", id: "2", name: "Celtics", abbr: "BOS", group: 1, color_hex: 0x008348 },
+    ClubPreset { sport_slug: "basketball", league_slug: "nba", id: "9", name: "Warriors", abbr: "GS", group: 1, color_hex: 0x1D428A },
+    ClubPreset { sport_slug: "basketball", league_slug: "nba", id: "7", name: "Nuggets", abbr: "DEN", group: 1, color_hex: 0xFEC524 },
+    ClubPreset { sport_slug: "basketball", league_slug: "nba", id: "15", name: "Bucks", abbr: "MIL", group: 1, color_hex: 0x16A34A },
+    ClubPreset { sport_slug: "basketball", league_slug: "nba", id: "14", name: "Heat", abbr: "MIA", group: 1, color_hex: 0xE11D48 },
+    ClubPreset { sport_slug: "basketball", league_slug: "nba", id: "6", name: "Mavericks", abbr: "DAL", group: 1, color_hex: 0x0284C7 },
+    ClubPreset { sport_slug: "basketball", league_slug: "nba", id: "18", name: "Knicks", abbr: "NY", group: 1, color_hex: 0xF58426 },
     // 2: NFL American Football (verified live ESPN IDs)
-    ClubPreset { sport_slug: "football", league_slug: "nfl", id: "12", name: "Chiefs", abbr: "KC", group: 2 },
-    ClubPreset { sport_slug: "football", league_slug: "nfl", id: "21", name: "Eagles", abbr: "PHI", group: 2 },
-    ClubPreset { sport_slug: "football", league_slug: "nfl", id: "25", name: "49ers", abbr: "SF", group: 2 },
-    ClubPreset { sport_slug: "football", league_slug: "nfl", id: "33", name: "Ravens", abbr: "BAL", group: 2 },
-    ClubPreset { sport_slug: "football", league_slug: "nfl", id: "2", name: "Bills", abbr: "BUF", group: 2 },
-    ClubPreset { sport_slug: "football", league_slug: "nfl", id: "6", name: "Cowboys", abbr: "DAL", group: 2 },
-    ClubPreset { sport_slug: "football", league_slug: "nfl", id: "8", name: "Lions", abbr: "DET", group: 2 },
-    ClubPreset { sport_slug: "football", league_slug: "nfl", id: "9", name: "Packers", abbr: "GB", group: 2 },
+    ClubPreset { sport_slug: "football", league_slug: "nfl", id: "12", name: "Chiefs", abbr: "KC", group: 2, color_hex: 0xE31837 },
+    ClubPreset { sport_slug: "football", league_slug: "nfl", id: "21", name: "Eagles", abbr: "PHI", group: 2, color_hex: 0x006A4E },
+    ClubPreset { sport_slug: "football", league_slug: "nfl", id: "25", name: "49ers", abbr: "SF", group: 2, color_hex: 0xAA0000 },
+    ClubPreset { sport_slug: "football", league_slug: "nfl", id: "33", name: "Ravens", abbr: "BAL", group: 2, color_hex: 0x6D28D9 },
+    ClubPreset { sport_slug: "football", league_slug: "nfl", id: "2", name: "Bills", abbr: "BUF", group: 2, color_hex: 0x0052CC },
+    ClubPreset { sport_slug: "football", league_slug: "nfl", id: "6", name: "Cowboys", abbr: "DAL", group: 2, color_hex: 0x38BDF8 },
+    ClubPreset { sport_slug: "football", league_slug: "nfl", id: "8", name: "Lions", abbr: "DET", group: 2, color_hex: 0x0076B6 },
+    ClubPreset { sport_slug: "football", league_slug: "nfl", id: "9", name: "Packers", abbr: "GB", group: 2, color_hex: 0x22C55E },
     // 3: NHL Hockey (verified live ESPN IDs)
-    ClubPreset { sport_slug: "hockey", league_slug: "nhl", id: "1", name: "Bruins", abbr: "BOS", group: 3 },
-    ClubPreset { sport_slug: "hockey", league_slug: "nhl", id: "13", name: "Rangers", abbr: "NYR", group: 3 },
-    ClubPreset { sport_slug: "hockey", league_slug: "nhl", id: "21", name: "Maple Leafs", abbr: "TOR", group: 3 },
-    ClubPreset { sport_slug: "hockey", league_slug: "nhl", id: "6", name: "Oilers", abbr: "EDM", group: 3 },
-    ClubPreset { sport_slug: "hockey", league_slug: "nhl", id: "17", name: "Avalanche", abbr: "COL", group: 3 },
-    ClubPreset { sport_slug: "hockey", league_slug: "nhl", id: "26", name: "Panthers", abbr: "FLA", group: 3 },
-    ClubPreset { sport_slug: "hockey", league_slug: "nhl", id: "37", name: "Golden Knights", abbr: "VGK", group: 3 },
-    ClubPreset { sport_slug: "hockey", league_slug: "nhl", id: "9", name: "Stars", abbr: "DAL", group: 3 },
+    ClubPreset { sport_slug: "hockey", league_slug: "nhl", id: "1", name: "Bruins", abbr: "BOS", group: 3, color_hex: 0xFFB81C },
+    ClubPreset { sport_slug: "hockey", league_slug: "nhl", id: "13", name: "Rangers", abbr: "NYR", group: 3, color_hex: 0x2563EB },
+    ClubPreset { sport_slug: "hockey", league_slug: "nhl", id: "21", name: "Maple Leafs", abbr: "TOR", group: 3, color_hex: 0x0EA5E9 },
+    ClubPreset { sport_slug: "hockey", league_slug: "nhl", id: "6", name: "Oilers", abbr: "EDM", group: 3, color_hex: 0xFF4C00 },
+    ClubPreset { sport_slug: "hockey", league_slug: "nhl", id: "17", name: "Avalanche", abbr: "COL", group: 3, color_hex: 0x9F1239 },
+    ClubPreset { sport_slug: "hockey", league_slug: "nhl", id: "26", name: "Panthers", abbr: "FLA", group: 3, color_hex: 0xE11D48 },
+    ClubPreset { sport_slug: "hockey", league_slug: "nhl", id: "37", name: "Golden Knights", abbr: "VGK", group: 3, color_hex: 0xB4975A },
+    ClubPreset { sport_slug: "hockey", league_slug: "nhl", id: "9", name: "Stars", abbr: "DAL", group: 3, color_hex: 0x10B981 },
     // 4: MLB Baseball (verified live ESPN IDs)
-    ClubPreset { sport_slug: "baseball", league_slug: "mlb", id: "10", name: "Yankees", abbr: "NYY", group: 4 },
-    ClubPreset { sport_slug: "baseball", league_slug: "mlb", id: "19", name: "Dodgers", abbr: "LAD", group: 4 },
-    ClubPreset { sport_slug: "baseball", league_slug: "mlb", id: "15", name: "Braves", abbr: "ATL", group: 4 },
-    ClubPreset { sport_slug: "baseball", league_slug: "mlb", id: "18", name: "Astros", abbr: "HOU", group: 4 },
-    ClubPreset { sport_slug: "baseball", league_slug: "mlb", id: "22", name: "Phillies", abbr: "PHI", group: 4 },
-    ClubPreset { sport_slug: "baseball", league_slug: "mlb", id: "16", name: "Cubs", abbr: "CHC", group: 4 },
-    ClubPreset { sport_slug: "baseball", league_slug: "mlb", id: "2", name: "Red Sox", abbr: "BOS", group: 4 },
-    ClubPreset { sport_slug: "baseball", league_slug: "mlb", id: "21", name: "Mets", abbr: "NYM", group: 4 },
+    ClubPreset { sport_slug: "baseball", league_slug: "mlb", id: "10", name: "Yankees", abbr: "NYY", group: 4, color_hex: 0x64748B },
+    ClubPreset { sport_slug: "baseball", league_slug: "mlb", id: "19", name: "Dodgers", abbr: "LAD", group: 4, color_hex: 0x005A9C },
+    ClubPreset { sport_slug: "baseball", league_slug: "mlb", id: "15", name: "Braves", abbr: "ATL", group: 4, color_hex: 0xCE1141 },
+    ClubPreset { sport_slug: "baseball", league_slug: "mlb", id: "18", name: "Astros", abbr: "HOU", group: 4, color_hex: 0xEB6E1F },
+    ClubPreset { sport_slug: "baseball", league_slug: "mlb", id: "22", name: "Phillies", abbr: "PHI", group: 4, color_hex: 0xE81828 },
+    ClubPreset { sport_slug: "baseball", league_slug: "mlb", id: "16", name: "Cubs", abbr: "CHC", group: 4, color_hex: 0x0E3386 },
+    ClubPreset { sport_slug: "baseball", league_slug: "mlb", id: "2", name: "Red Sox", abbr: "BOS", group: 4, color_hex: 0xBD3039 },
+    ClubPreset { sport_slug: "baseball", league_slug: "mlb", id: "21", name: "Mets", abbr: "NYM", group: 4, color_hex: 0xFF5910 },
 ];
 
 #[derive(Clone, Debug)]
@@ -178,6 +179,7 @@ pub struct MatchInfo {
     pub favorite_result: char, // 'W', 'D', 'L', or ' '
 }
 
+#[allow(dead_code)]
 impl MatchInfo {
     pub fn is_tbd(&self) -> bool {
         self.status_detail.eq_ignore_ascii_case("TBD")
@@ -219,6 +221,36 @@ impl MatchInfo {
         } else {
             format!("{} · {}", loc.format("%a %b %d"), time_str)
         }
+    }
+
+    /// Clean two-line kickoff split for hero matchday cards: `(primary_time, optional_date_subline)`.
+    pub fn local_kickoff_parts(&self, use_24h: bool) -> (String, Option<String>) {
+        if self.is_tbd() {
+            return ("TBD".to_string(), None);
+        }
+        if self.is_postponed_or_canceled() {
+            let s = if self.status_detail.is_empty() {
+                "Postponed".to_string()
+            } else {
+                self.status_detail.clone()
+            };
+            return (s, None);
+        }
+        let Some(utc) = self.kickoff_utc else {
+            return (self.status_detail.clone(), None);
+        };
+        let loc: DateTime<Local> = utc.with_timezone(&Local);
+        let time_str = format_local_time(&loc, use_24h);
+        let today = Local::now().date_naive();
+        let d = loc.date_naive();
+        let date_str = if d == today {
+            "Today".to_string()
+        } else if d == today + chrono::Duration::days(1) {
+            "Tomorrow".to_string()
+        } else {
+            loc.format("%a, %b %d").to_string()
+        };
+        (time_str, Some(date_str))
     }
 
     pub fn short_local_date(&self, use_24h: bool) -> String {
@@ -437,7 +469,7 @@ pub enum SportCmd {
     },
     SetUse24h(bool),
     RefreshNow,
-    PrefetchPresetLogos,
+    PrefetchPresetLogos(u8),
     SearchTeams(String),
     ClearSearch,
     SetEnabled(bool),
@@ -512,7 +544,7 @@ struct HttpClient {
 
 impl HttpClient {
     fn new() -> Self {
-        let ua: Vec<u16> = "OnyxNotch/4.0".encode_utf16().chain(Some(0)).collect();
+        let ua: Vec<u16> = "RustyNotch/5.0".encode_utf16().chain(Some(0)).collect();
         let session = unsafe {
             let h = WinHttpOpen(
                 PCWSTR(ua.as_ptr()),
@@ -710,7 +742,7 @@ pub fn spawn_sport_worker(
                     }
                     for (cid, cabbr) in disk_entries {
                         let lkey = sport_logo_key(&league_slug, &cid);
-                        if !logo_mem.contains_key(&lkey) {
+                        if let std::collections::hash_map::Entry::Vacant(e) = logo_mem.entry(lkey) {
                             if let Some(asset) = load_or_fetch_logo(
                                 &http,
                                 wf,
@@ -721,7 +753,7 @@ pub fn spawn_sport_worker(
                                 None,
                                 true,
                             ) {
-                                logo_mem.insert(lkey, asset);
+                                e.insert(asset);
                                 logo_ver = logo_ver.wrapping_add(1);
                             }
                         }
@@ -807,16 +839,24 @@ pub fn spawn_sport_worker(
                         force_fetch = !team_id.is_empty();
                         next_fetch_at = Instant::now();
                     }
-                    SportCmd::PrefetchPresetLogos => {
-                        if !preset_logos_queued {
-                            preset_logos_queued = true;
-                            for club in CLUB_PRESETS {
-                                let lkey = sport_logo_key(club.league_slug, club.id);
-                                if !logo_mem.contains_key(&lkey) && !failed_logos.contains_key(&lkey) {
-                                    preset_logo_queue.push_back(club);
-                                }
+                    SportCmd::PrefetchPresetLogos(priority_group) => {
+                        let mut ordered: Vec<&'static ClubPreset> =
+                            Vec::with_capacity(CLUB_PRESETS.len());
+                        for club in CLUB_PRESETS.iter().filter(|c| c.group == priority_group) {
+                            ordered.push(club);
+                        }
+                        for club in CLUB_PRESETS.iter().filter(|c| c.group != priority_group) {
+                            ordered.push(club);
+                        }
+                        preset_logo_queue.clear();
+                        for club in ordered {
+                            let lkey = sport_logo_key(club.league_slug, club.id);
+                            if !logo_mem.contains_key(&lkey) && !failed_logos.contains_key(&lkey) {
+                                preset_logo_queue.push_back(club);
                             }
                         }
+                        let _ = preset_logos_queued;
+                        preset_logos_queued = true;
                     }
                     SportCmd::SearchTeams(q) => {
                         pending_search = Some(q);
@@ -1114,18 +1154,18 @@ pub fn spawn_sport_worker(
                         // - Normal idle: 15 min
                         let next_wait = {
                             let guard = shared.lock().ok();
-                            if guard.as_ref().map_or(false, |s| s.live_match.is_some()) {
+                            if guard.as_ref().is_some_and(|s| s.live_match.is_some()) {
                                 Duration::from_secs(90)
-                            } else if guard.as_ref().map_or(false, |s| {
+                            } else if guard.as_ref().is_some_and(|s| {
                                 s.upcoming
                                     .first()
                                     .and_then(|m| m.minutes_until_kickoff())
-                                    .map_or(false, |mins| (-45..=90).contains(&mins))
+                                    .is_some_and(|mins| (-45..=90).contains(&mins))
                             }) {
                                 Duration::from_secs(60)
                             } else if guard
                                 .as_ref()
-                                .map_or(false, |s| s.upcoming.first().map_or(false, |m| m.is_today()))
+                                .is_some_and(|s| s.upcoming.first().is_some_and(|m| m.is_today()))
                             {
                                 Duration::from_secs(5 * 60)
                             } else {
@@ -1320,16 +1360,24 @@ pub fn spawn_sport_worker(
                         force_fetch = !team_id.is_empty();
                         next_fetch_at = Instant::now();
                     }
-                    SportCmd::PrefetchPresetLogos => {
-                        if !preset_logos_queued {
-                            preset_logos_queued = true;
-                            for club in CLUB_PRESETS {
-                                let lkey = sport_logo_key(club.league_slug, club.id);
-                                if !logo_mem.contains_key(&lkey) && !failed_logos.contains_key(&lkey) {
-                                    preset_logo_queue.push_back(club);
-                                }
+                    SportCmd::PrefetchPresetLogos(priority_group) => {
+                        let mut ordered: Vec<&'static ClubPreset> =
+                            Vec::with_capacity(CLUB_PRESETS.len());
+                        for club in CLUB_PRESETS.iter().filter(|c| c.group == priority_group) {
+                            ordered.push(club);
+                        }
+                        for club in CLUB_PRESETS.iter().filter(|c| c.group != priority_group) {
+                            ordered.push(club);
+                        }
+                        preset_logo_queue.clear();
+                        for club in ordered {
+                            let lkey = sport_logo_key(club.league_slug, club.id);
+                            if !logo_mem.contains_key(&lkey) && !failed_logos.contains_key(&lkey) {
+                                preset_logo_queue.push_back(club);
                             }
                         }
+                        let _ = preset_logos_queued;
+                        preset_logos_queued = true;
                     }
                     SportCmd::SearchTeams(q) => {
                         let q_t = q.trim().to_string();
@@ -1494,16 +1542,28 @@ fn load_or_fetch_logo(
             format!("/i/teamlogos/soccer/500/{}.png", team_id),
             true,
         ));
-    } else if !team_abbr.is_empty() {
-        let abbr_low = team_abbr.to_ascii_lowercase();
+    } else {
+        if !team_abbr.is_empty() {
+            let abbr_low = team_abbr.to_ascii_lowercase();
+            candidates.push((
+                "a.espncdn.com".to_string(),
+                format!("/i/teamlogos/{}/500-dark/{}.png", league_slug, abbr_low),
+                true,
+            ));
+            candidates.push((
+                "a.espncdn.com".to_string(),
+                format!("/i/teamlogos/{}/500/{}.png", league_slug, abbr_low),
+                true,
+            ));
+        }
         candidates.push((
             "a.espncdn.com".to_string(),
-            format!("/i/teamlogos/{}/500-dark/{}.png", league_slug, abbr_low),
+            format!("/i/teamlogos/{}/500-dark/{}.png", league_slug, team_id),
             true,
         ));
         candidates.push((
             "a.espncdn.com".to_string(),
-            format!("/i/teamlogos/{}/500/{}.png", league_slug, abbr_low),
+            format!("/i/teamlogos/{}/500/{}.png", league_slug, team_id),
             true,
         ));
     }
@@ -1539,12 +1599,7 @@ fn parse_url(url: &str) -> Option<(String, String, bool)> {
         r
     } else if let Some(r) = trimmed.strip_prefix("//") {
         r
-    } else if let Some(r) = trimmed.strip_prefix("http://") {
-        // Always upgrade ESPN CDN logo URLs to HTTPS.
-        r
-    } else {
-        return None;
-    };
+    } else { trimmed.strip_prefix("http://")? };
     let slash = rest.find('/')?;
     let host = &rest[..slash];
     let path = &rest[slash..];
@@ -1791,11 +1846,10 @@ fn fetch_team_data(
                             && !snap.upcoming.iter().any(|u| u.event_id == m.event_id)
                         {
                             snap.upcoming.push(m);
-                        } else if m.state == "post" && !m.is_postponed_or_canceled() {
-                            if !snap.recent.iter().any(|r| r.event_id == m.event_id) {
+                        } else if m.state == "post" && !m.is_postponed_or_canceled()
+                            && !snap.recent.iter().any(|r| r.event_id == m.event_id) {
                                 snap.recent.push(m);
                             }
-                        }
                     }
                 }
             }
@@ -1810,7 +1864,7 @@ fn fetch_team_data(
         }
     });
     snap.upcoming.truncate(5);
-    snap.recent.sort_by(|a, b| b.kickoff_utc.cmp(&a.kickoff_utc));
+    snap.recent.sort_by_key(|m| std::cmp::Reverse(m.kickoff_utc));
     snap.recent.truncate(5);
 
     if snap.live_match.is_none() && snap.upcoming.is_empty() && snap.recent.is_empty() {
@@ -1990,11 +2044,7 @@ fn search_espn_teams(http: &HttpClient, query: &str) -> Vec<SearchTeamResult> {
             .and_then(|x| x.as_str())
             .map(|s| s.to_string())
             .unwrap_or_else(|| name.chars().take(3).collect::<String>().to_uppercase());
-        let logo_url = item
-            .pointer("/images/0/url")
-            .and_then(|x| x.as_str())
-            .unwrap_or("")
-            .to_string();
+        let logo_url = extract_search_logo_url(item);
         if !out
             .iter()
             .any(|r: &SearchTeamResult| r.id == id && r.league_slug == league_slug)
@@ -2028,6 +2078,41 @@ fn url_encode_query(s: &str) -> String {
         }
     }
     out
+}
+
+/// Extract best logo URL from an ESPN search item (`logos[]` dark/default, `images[0].url`, or `logo`).
+fn extract_search_logo_url(item: &Value) -> String {
+    if let Some(arr) = item.get("logos").and_then(|x| x.as_array()) {
+        for logo in arr {
+            if let Some(rels) = logo.get("rel").and_then(|x| x.as_array()) {
+                if rels.iter().any(|r| r.as_str() == Some("dark")) {
+                    if let Some(href) = logo.get("href").and_then(|x| x.as_str()) {
+                        if !href.is_empty() {
+                            return href.to_string();
+                        }
+                    }
+                }
+            }
+        }
+        for logo in arr {
+            if let Some(href) = logo.get("href").and_then(|x| x.as_str()) {
+                if !href.is_empty() {
+                    return href.to_string();
+                }
+            }
+        }
+    }
+    if let Some(u) = item.pointer("/images/0/url").and_then(|x| x.as_str()) {
+        if !u.is_empty() {
+            return u.to_string();
+        }
+    }
+    if let Some(u) = item.get("logo").and_then(|x| x.as_str()) {
+        if !u.is_empty() {
+            return u.to_string();
+        }
+    }
+    String::new()
 }
 
 /// Prefer dark-mode crest (`rel` contains `"dark"`) from ESPN `team.logos[]`, falling back cleanly.
@@ -2277,7 +2362,11 @@ fn parse_espn_utc(raw: &str) -> Option<DateTime<Utc>> {
     if let Ok(dt) = DateTime::parse_from_rfc3339(s) {
         return Some(dt.with_timezone(&Utc));
     }
-    if s.len() == 17 && s.ends_with('Z') && s.as_bytes().get(10) == Some(&b'T') {
+    if s.len() == 17
+        && s.ends_with('Z')
+        && s.as_bytes().get(10) == Some(&b'T')
+        && s.is_char_boundary(16)
+    {
         let fixed = format!("{}:00Z", &s[..16]);
         if let Ok(dt) = DateTime::parse_from_rfc3339(&fixed) {
             return Some(dt.with_timezone(&Utc));

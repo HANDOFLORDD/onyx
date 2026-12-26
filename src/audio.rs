@@ -142,6 +142,8 @@ pub struct AudioEngine {
     pid_cache: HashMap<u32, (String, String, String)>,
     /// Cached high-res native Windows app icons (48x48 premultiplied BGRA) keyed by app key!
     pub app_icons: HashMap<String, IconBuffer>,
+    /// Per-key revision counter so replacing an existing shortcut slot always re-uploads to GPU.
+    pub app_icon_revs: HashMap<String, u64>,
     /// Tracks keys we already tried to extract icons for so failed lookups aren't retried every frame.
     icon_attempted: HashSet<String>,
     pub icons_version: u64,
@@ -182,6 +184,7 @@ impl AudioEngine {
             app_peaks: HashMap::new(),
             pid_cache: HashMap::new(),
             app_icons: HashMap::new(),
+            app_icon_revs: HashMap::new(),
             icon_attempted: HashSet::new(),
             icons_version: 0,
             volume: 0.68,
@@ -243,6 +246,17 @@ impl AudioEngine {
                     active: false,
                     is_system: false,
                 },
+                AppAudioSession {
+                    key: "__system__".to_string(),
+                    name: "System Sounds".to_string(),
+                    monogram: "SY".to_string(),
+                    badge_hex: 0x64748B,
+                    volume: 1.0,
+                    muted: false,
+                    peak: 0.0,
+                    active: false,
+                    is_system: true,
+                },
             ],
             live_peak: 0.58,
             eq_bars: [0.42, 0.78, 0.91, 0.64, 0.35],
@@ -291,6 +305,7 @@ impl AudioEngine {
             app_peaks: HashMap::new(),
             pid_cache: HashMap::new(),
             app_icons: HashMap::new(),
+            app_icon_revs: HashMap::new(),
             icon_attempted: HashSet::new(),
             icons_version: 0,
             volume: 1.0,
@@ -504,7 +519,26 @@ impl AudioEngine {
     /// Injects additional app/file icons (e.g. System Dock & File Shelf) into the shared GPU icon table.
     pub fn register_icon(&mut self, key: String, buf: IconBuffer) {
         if !self.app_icons.contains_key(&key) {
-            self.app_icons.insert(key, buf);
+            self.app_icons.insert(key.clone(), buf);
+            self.app_icon_revs.insert(key, 1);
+            self.icons_version = self.icons_version.wrapping_add(1);
+        }
+    }
+
+    /// Inserts or replaces an icon for `key` (used for customizable quick-launch dock slots)
+    /// and advances its per-key revision so the GPU texture cache always re-uploads immediately.
+    pub fn set_icon(&mut self, key: String, buf: IconBuffer) {
+        self.app_icons.insert(key.clone(), buf);
+        let rev = self.app_icon_revs.entry(key).or_insert(0);
+        *rev = rev.wrapping_add(1).max(1);
+        self.icons_version = self.icons_version.wrapping_add(1);
+    }
+
+    /// Removes a cached icon (e.g. when a quick-launch app slot is cleared).
+    pub fn remove_icon(&mut self, key: &str) {
+        let removed = self.app_icons.remove(key).is_some();
+        self.app_icon_revs.remove(key);
+        if removed {
             self.icons_version = self.icons_version.wrapping_add(1);
         }
     }
@@ -572,7 +606,7 @@ impl AudioEngine {
                 if key == "onyx" {
                     continue;
                 }
-                if !self.app_icons.contains_key(&key) && !self.icon_attempted.contains(&key) {
+                if !is_sys && pid != 0 && !self.app_icons.contains_key(&key) && !self.icon_attempted.contains(&key) {
                     let wasapi_ico = ctl
                         .GetIconPath()
                         .ok()
@@ -1095,10 +1129,12 @@ impl AudioEngine {
         Some(target_short)
     }
 
+    #[allow(dead_code)]
     pub fn short_active_output(&self) -> String {
         prettify_audio_name(&self.active_output_name)
     }
 
+    #[allow(dead_code)]
     pub fn active_output_kind(&self) -> &'static str {
         let low = self.active_output_name.to_ascii_lowercase();
         if low.contains("cable") || low.contains("vb-audio") || low.contains("voicemeeter") || low.contains("virtual") {

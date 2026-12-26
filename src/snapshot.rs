@@ -12,14 +12,23 @@ use crate::compositor::{
 use crate::config::{
     bezel_ear_radius, AccentId, CornerStyle, IdleStyle, NotchScale, OnyxConfig, TabId, ThemeId,
 };
+use crate::controls::ControlsSnapshot;
 use crate::focus::FocusEngine;
+use crate::lyrics::LyricsSnapshot;
 use crate::media::{MediaSnapshot, SessionSummary};
-use crate::sport::SportSnapshot;
-use crate::system::SystemSnapshot;
+use crate::shelf::ShelfItem;
+use crate::sport::{MatchInfo, SportSnapshot};
+use crate::system::{InstalledApp, SystemSnapshot};
 use crate::theme::{Rgba, ThemePalette};
-use crate::ui::{compute_tab_rect, render_notch_frame, NotchVisualMode, UiFrameInput};
+use crate::ui::{
+    compute_split_wing_width, compute_tab_rect, render_notch_frame, NotchVisualMode, Rect,
+    ToastKind, UiFrameInput,
+};
+use crate::updater::UpdateState;
 use crate::vault::VaultEngine;
+use chrono::{Duration as ChronoDuration, Utc};
 
+use std::cell::RefCell;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::time::Instant;
@@ -28,13 +37,14 @@ use windows::core::{Interface, HSTRING};
 use windows::Foundation::Numerics::Matrix3x2;
 use windows::Win32::Foundation::GENERIC_WRITE;
 use windows::Win32::Graphics::Direct2D::Common::{
-    D2D1_ALPHA_MODE_PREMULTIPLIED, D2D1_COMPOSITE_MODE_SOURCE_OVER, D2D1_GRADIENT_STOP,
-    D2D1_PIXEL_FORMAT, D2D_POINT_2F, D2D_RECT_F, D2D_SIZE_U,
+    D2D1_ALPHA_MODE_PREMULTIPLIED, D2D1_COMPOSITE_MODE_SOURCE_OVER, D2D1_FILL_MODE_WINDING,
+    D2D1_GRADIENT_STOP, D2D1_PIXEL_FORMAT, D2D_POINT_2F, D2D_RECT_F, D2D_SIZE_U,
 };
 use windows::Win32::Graphics::Direct2D::{
     D2D1CreateFactory, ID2D1Bitmap, ID2D1Bitmap1, ID2D1BitmapBrush, ID2D1Device,
     ID2D1DeviceContext, ID2D1Factory, ID2D1Factory1, ID2D1Geometry, ID2D1Image,
-    ID2D1RenderTarget, ID2D1SolidColorBrush, ID2D1StrokeStyle, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE,
+    ID2D1RenderTarget, ID2D1SolidColorBrush, ID2D1StrokeStyle, ID2D1SvgDocument,
+    D2D1_ANTIALIAS_MODE_PER_PRIMITIVE,
     D2D1_BITMAP_BRUSH_PROPERTIES, D2D1_BITMAP_INTERPOLATION_MODE_LINEAR,
     D2D1_BITMAP_OPTIONS_CANNOT_DRAW, D2D1_BITMAP_OPTIONS_CPU_READ, D2D1_BITMAP_OPTIONS_TARGET,
     D2D1_BITMAP_PROPERTIES, D2D1_BITMAP_PROPERTIES1, D2D1_CAP_STYLE_ROUND,
@@ -69,28 +79,101 @@ use windows::Win32::System::Com::{
 #[derive(Clone, Copy)]
 enum SnapshotView {
     Media,
+    MediaEmpty,
+    MediaMixer,
+    Controls,
+    Shelf,
+    ShelfEmpty,
     Focus,
+    FocusIdle,
+    Sport,
+    SportUpcoming,
+    SportPicker,
     System,
+    AppPicker,
+    Clips,
+    ClipsEmpty,
+    Notes,
+    NotesEmpty,
     Settings,
+    SettingsIdle,
+    SettingsModules,
+    SettingsBehavior,
     PillIdle,
     PillMuted,
+    PillToast,
+    PillStarPrompt,
+    PillMedia,
+    PillFocusBar,
+    PillVolume,
+    PillSplitIdle,
+    PillSplitMedia,
+    PillSplitMuted,
+    PillSplitFocus,
+    PillBezelMedia,
 }
 
 impl SnapshotView {
     fn slug(self) -> &'static str {
         match self {
             Self::Media => "media",
+            Self::MediaEmpty => "media_empty",
+            Self::MediaMixer => "media_mixer",
+            Self::Controls => "controls",
+            Self::Shelf => "shelf",
+            Self::ShelfEmpty => "shelf_empty",
             Self::Focus => "focus",
+            Self::FocusIdle => "focus_idle",
+            Self::Sport => "sport",
+            Self::SportUpcoming => "sport_upcoming",
+            Self::SportPicker => "sport_picker",
             Self::System => "system",
+            Self::AppPicker => "app_picker",
+            Self::Clips => "clips",
+            Self::ClipsEmpty => "clips_empty",
+            Self::Notes => "notes",
+            Self::NotesEmpty => "notes_empty",
             Self::Settings => "settings",
+            Self::SettingsIdle => "settings_idle",
+            Self::SettingsModules => "settings_modules",
+            Self::SettingsBehavior => "settings_behavior",
             Self::PillIdle => "pill_idle",
             Self::PillMuted => "pill_muted",
+            Self::PillToast => "pill_toast",
+            Self::PillStarPrompt => "pill_star_prompt",
+            Self::PillMedia => "pill_media",
+            Self::PillFocusBar => "pill_focus_bar",
+            Self::PillVolume => "pill_volume",
+            Self::PillSplitIdle => "pill_split_idle",
+            Self::PillSplitMedia => "pill_split_media",
+            Self::PillSplitMuted => "pill_split_muted",
+            Self::PillSplitFocus => "pill_split_focus",
+            Self::PillBezelMedia => "pill_bezel_media",
         }
+    }
+
+    fn is_collapsed(self) -> bool {
+        matches!(
+            self,
+            Self::PillIdle
+                | Self::PillMuted
+                | Self::PillToast
+                | Self::PillStarPrompt
+                | Self::PillMedia
+                | Self::PillFocusBar
+                | Self::PillVolume
+                | Self::PillSplitIdle
+                | Self::PillSplitMedia
+                | Self::PillSplitMuted
+                | Self::PillSplitFocus
+                | Self::PillBezelMedia
+        )
     }
 
     fn all() -> &'static [SnapshotView] {
         &[
             Self::Media,
+            Self::Controls,
             Self::Focus,
             Self::System,
             Self::Settings,
@@ -98,6 +181,269 @@ impl SnapshotView {
             Self::PillMuted,
         ]
     }
+
+    fn audit() -> &'static [SnapshotView] {
+        &[
+            Self::Media,
+            Self::MediaEmpty,
+            Self::MediaMixer,
+            Self::Controls,
+            Self::Shelf,
+            Self::ShelfEmpty,
+            Self::Focus,
+            Self::FocusIdle,
+            Self::Sport,
+            Self::SportUpcoming,
+            Self::SportPicker,
+            Self::System,
+            Self::AppPicker,
+            Self::Clips,
+            Self::ClipsEmpty,
+            Self::Notes,
+            Self::NotesEmpty,
+            Self::Settings,
+            Self::SettingsIdle,
+            Self::SettingsModules,
+            Self::SettingsBehavior,
+            Self::PillIdle,
+            Self::PillMuted,
+            Self::PillToast,
+            Self::PillMedia,
+            Self::PillFocusBar,
+            Self::PillVolume,
+            Self::PillSplitIdle,
+            Self::PillSplitMedia,
+            Self::PillSplitMuted,
+            Self::PillSplitFocus,
+            Self::PillBezelMedia,
+        ]
+    }
+}
+
+fn mock_sport_snapshot() -> SportSnapshot {
+    let now = Utc::now();
+    SportSnapshot {
+        sport_slug: "soccer".to_string(),
+        league_slug: "esp.1".to_string(),
+        team_id: "86".to_string(),
+        team_name: "Real Madrid".to_string(),
+        team_abbr: "RMA".to_string(),
+        record: "16-3-1".to_string(),
+        standing: "1st LaLiga".to_string(),
+        live_match: Some(MatchInfo {
+            event_id: "live-1".to_string(),
+            league: "UEFA Champions League".to_string(),
+            venue: "Santiago Bernabéu · Madrid".to_string(),
+            home_id: "86".to_string(),
+            home_name: "Real Madrid".to_string(),
+            home_abbr: "RMA".to_string(),
+            home_score: "2".to_string(),
+            home_logo_url: String::new(),
+            home_color: 0x3B82F6,
+            away_id: "382".to_string(),
+            away_name: "Manchester City".to_string(),
+            away_abbr: "MCI".to_string(),
+            away_score: "1".to_string(),
+            away_logo_url: String::new(),
+            away_color: 0x38BDF8,
+            state: "in".to_string(),
+            status_name: "STATUS_SECOND_HALF".to_string(),
+            status_detail: "68'".to_string(),
+            clock: "68'".to_string(),
+            shootout_note: String::new(),
+            scorers_summary: "Vinícius 24', Bellingham 61' · Haaland 41'".to_string(),
+            red_cards: 0,
+            kickoff_utc: Some(now - ChronoDuration::minutes(78)),
+            is_favorite_home: true,
+            favorite_result: 'W',
+        }),
+        recent_ft_match: None,
+        recent_ft_until: None,
+        upcoming: vec![
+            MatchInfo {
+                event_id: "up-1".to_string(),
+                league: "LaLiga".to_string(),
+                venue: "Metropolitano".to_string(),
+                home_id: "1068".to_string(),
+                home_name: "Atlético Madrid".to_string(),
+                home_abbr: "ATM".to_string(),
+                home_score: "0".to_string(),
+                home_logo_url: String::new(),
+                home_color: 0xEF4444,
+                away_id: "86".to_string(),
+                away_name: "Real Madrid".to_string(),
+                away_abbr: "RMA".to_string(),
+                away_score: "0".to_string(),
+                away_logo_url: String::new(),
+                away_color: 0x3B82F6,
+                state: "pre".to_string(),
+                status_name: "STATUS_SCHEDULED".to_string(),
+                status_detail: "Scheduled".to_string(),
+                clock: String::new(),
+                shootout_note: String::new(),
+                scorers_summary: String::new(),
+                red_cards: 0,
+                kickoff_utc: Some(now + ChronoDuration::days(3)),
+                is_favorite_home: false,
+                favorite_result: ' ',
+            },
+            MatchInfo {
+                event_id: "up-2".to_string(),
+                league: "LaLiga".to_string(),
+                venue: "Santiago Bernabéu".to_string(),
+                home_id: "86".to_string(),
+                home_name: "Real Madrid".to_string(),
+                home_abbr: "RMA".to_string(),
+                home_score: "0".to_string(),
+                home_logo_url: String::new(),
+                home_color: 0x3B82F6,
+                away_id: "83".to_string(),
+                away_name: "Barcelona".to_string(),
+                away_abbr: "BAR".to_string(),
+                away_score: "0".to_string(),
+                away_logo_url: String::new(),
+                away_color: 0xA855F7,
+                state: "pre".to_string(),
+                status_name: "STATUS_SCHEDULED".to_string(),
+                status_detail: "Scheduled".to_string(),
+                clock: String::new(),
+                shootout_note: String::new(),
+                scorers_summary: String::new(),
+                red_cards: 0,
+                kickoff_utc: Some(now + ChronoDuration::days(10)),
+                is_favorite_home: true,
+                favorite_result: ' ',
+            },
+        ],
+        recent: vec![
+            MatchInfo {
+                event_id: "rec-1".to_string(),
+                league: "LaLiga".to_string(),
+                venue: "Santiago Bernabéu".to_string(),
+                home_id: "86".to_string(),
+                home_name: "Real Madrid".to_string(),
+                home_abbr: "RMA".to_string(),
+                home_score: "3".to_string(),
+                home_logo_url: String::new(),
+                home_color: 0x3B82F6,
+                away_id: "243".to_string(),
+                away_name: "Sevilla".to_string(),
+                away_abbr: "SEV".to_string(),
+                away_score: "0".to_string(),
+                away_logo_url: String::new(),
+                away_color: 0xEF4444,
+                state: "post".to_string(),
+                status_name: "STATUS_FULL_TIME".to_string(),
+                status_detail: "FT".to_string(),
+                clock: "FT".to_string(),
+                shootout_note: String::new(),
+                scorers_summary: String::new(),
+                red_cards: 0,
+                kickoff_utc: Some(now - ChronoDuration::days(4)),
+                is_favorite_home: true,
+                favorite_result: 'W',
+            },
+            MatchInfo {
+                event_id: "rec-2".to_string(),
+                league: "LaLiga".to_string(),
+                venue: "Mestalla".to_string(),
+                home_id: "94".to_string(),
+                home_name: "Valencia".to_string(),
+                home_abbr: "VAL".to_string(),
+                home_score: "1".to_string(),
+                home_logo_url: String::new(),
+                home_color: 0xF59E0B,
+                away_id: "86".to_string(),
+                away_name: "Real Madrid".to_string(),
+                away_abbr: "RMA".to_string(),
+                away_score: "1".to_string(),
+                away_logo_url: String::new(),
+                away_color: 0x3B82F6,
+                state: "post".to_string(),
+                status_name: "STATUS_FULL_TIME".to_string(),
+                status_detail: "FT".to_string(),
+                clock: "FT".to_string(),
+                shootout_note: String::new(),
+                scorers_summary: String::new(),
+                red_cards: 0,
+                kickoff_utc: Some(now - ChronoDuration::days(8)),
+                is_favorite_home: false,
+                favorite_result: 'D',
+            },
+            MatchInfo {
+                event_id: "rec-3".to_string(),
+                league: "LaLiga".to_string(),
+                venue: "Santiago Bernabéu".to_string(),
+                home_id: "86".to_string(),
+                home_name: "Real Madrid".to_string(),
+                home_abbr: "RMA".to_string(),
+                home_score: "2".to_string(),
+                home_logo_url: String::new(),
+                home_color: 0x3B82F6,
+                away_id: "92".to_string(),
+                away_name: "Real Sociedad".to_string(),
+                away_abbr: "RSO".to_string(),
+                away_score: "0".to_string(),
+                away_logo_url: String::new(),
+                away_color: 0x2563EB,
+                state: "post".to_string(),
+                status_name: "STATUS_FULL_TIME".to_string(),
+                status_detail: "FT".to_string(),
+                clock: "FT".to_string(),
+                shootout_note: String::new(),
+                scorers_summary: String::new(),
+                red_cards: 0,
+                kickoff_utc: Some(now - ChronoDuration::days(12)),
+                is_favorite_home: true,
+                favorite_result: 'W',
+            },
+        ],
+        loading: false,
+        last_error: String::new(),
+        last_updated_str: "1m ago".to_string(),
+        data_version: 1,
+        active_reminder: None,
+        reminder_until: None,
+        goal_flash: None,
+        goal_flash_until: None,
+        search_results: Vec::new(),
+        search_loading: false,
+        logos: HashMap::new(),
+        logos_version: 0,
+    }
+}
+
+fn mock_shelf_items() -> Vec<ShelfItem> {
+    vec![
+        ShelfItem {
+            path: r"C:\Demo\RustyNotch-Brand-Kit.pdf".to_string(),
+            name: "RustyNotch-Brand-Kit.pdf".to_string(),
+            ext: "PDF".to_string(),
+            is_dir: false,
+            size_bytes: 2_480_120,
+        },
+        ShelfItem {
+            path: r"C:\Demo\Hero-Render-4K.png".to_string(),
+            name: "Hero-Render-4K.png".to_string(),
+            ext: "PNG".to_string(),
+            is_dir: false,
+            size_bytes: 6_192_000,
+        },
+        ShelfItem {
+            path: r"C:\Demo\Design Exports".to_string(),
+            name: "Design Exports".to_string(),
+            ext: "DIR".to_string(),
+            is_dir: true,
+            size_bytes: 0,
+        },
+        ShelfItem {
+            path: r"C:\Demo\release-notes.md".to_string(),
+            name: "release-notes.md".to_string(),
+            ext: "MD".to_string(),
+            is_dir: false,
+            size_bytes: 14_320,
+        },
+    ]
 }
 
 struct HeadlessRenderer {
@@ -116,6 +462,7 @@ struct HeadlessRenderer {
     art_mini_size_px: (u32, u32),
     logo_bitmaps: HashMap<String, GpuSportLogo>,
     app_icon_bitmaps: HashMap<String, ID2D1Bitmap>,
+    svg_cache: RefCell<HashMap<(u8, u32), ID2D1SvgDocument>>,
     dpi: f32,
 }
 
@@ -206,6 +553,7 @@ impl HeadlessRenderer {
                 art_mini_size_px,
                 logo_bitmaps: HashMap::new(),
                 app_icon_bitmaps: HashMap::new(),
+                svg_cache: RefCell::new(HashMap::new()),
                 dpi,
             })
         }
@@ -409,6 +757,7 @@ impl HeadlessRenderer {
         Ok(())
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn render_to_png(
         &self,
         out_path: &Path,
@@ -423,117 +772,162 @@ impl HeadlessRenderer {
         let width_px = (canvas_w * scale).round() as u32;
         let height_px = (canvas_h * scale).round() as u32;
 
-        let is_expanded = !matches!(view, SnapshotView::PillIdle | SnapshotView::PillMuted);
+        let mut view_cfg = cfg.clone();
+        if matches!(
+            view,
+            SnapshotView::PillSplitIdle
+                | SnapshotView::PillSplitMedia
+                | SnapshotView::PillSplitMuted
+                | SnapshotView::PillSplitFocus
+        ) {
+            view_cfg.corner_style = CornerStyle::SplitDual;
+        } else if matches!(view, SnapshotView::PillBezelMedia) {
+            view_cfg.corner_style = CornerStyle::BezelMerge;
+        }
+        if matches!(
+            view,
+            SnapshotView::Sport | SnapshotView::SportUpcoming | SnapshotView::SportPicker
+        ) {
+            view_cfg.tab_sport = true;
+        }
+        if matches!(view, SnapshotView::Sport | SnapshotView::SportUpcoming) {
+            view_cfg.sport_configured = true;
+            view_cfg.sport_team_id = "86".to_string();
+            view_cfg.sport_team_name = "Real Madrid".to_string();
+        }
+        let cfg = &view_cfg;
+
+        let is_expanded = !view.is_collapsed();
         let scale_h_off: f32 = match cfg.scale {
             NotchScale::Compact => -3.0,
             NotchScale::Standard => 0.0,
             NotchScale::Wide => 3.0,
         };
         let bezel_h_add: f32 = if cfg.corner_style.is_bezel_merged() { 2.0 } else { 0.0 };
-        let (notch_w, notch_h) = if is_expanded {
-            cfg.scale.expanded_size()
-        } else {
-            let pill_h = (31.0 + scale_h_off + bezel_h_add).max(28.0);
-            let f = cfg.scale.idle_width_factor();
-            let mic_extra = if matches!(view, SnapshotView::PillMuted) { 28.0 } else { 0.0 };
-            let caff_extra = if matches!(view, SnapshotView::PillMuted) { 24.0 } else { 0.0 };
-            ((116.0 * f + mic_extra + caff_extra).round(), pill_h)
-        };
-        let expand_t = if is_expanded { 1.0 } else { 0.0 };
-        let nx = ((canvas_w - notch_w) * 0.5).round();
-        let ny = if cfg.corner_style.is_bezel_merged() {
-            0.0
-        } else {
-            ((canvas_h - notch_h) * 0.5).round()
-        };
-        let radius = if is_expanded {
-            cfg.corner_style.expanded_radius()
-        } else {
-            cfg.corner_style.collapsed_radius(notch_h)
-        };
-        let ear = if cfg.corner_style.is_bezel_merged() {
-            bezel_ear_radius(notch_h, expand_t)
-        } else {
-            0.0
-        };
 
         let active_tab = match view {
-            SnapshotView::Media => TabId::Media,
-            SnapshotView::Focus => TabId::Focus,
-            SnapshotView::System => TabId::System,
-            SnapshotView::Settings => TabId::Settings,
-            SnapshotView::PillIdle | SnapshotView::PillMuted => TabId::Media,
+            SnapshotView::Media | SnapshotView::MediaEmpty | SnapshotView::MediaMixer => TabId::Media,
+            SnapshotView::Controls => TabId::Controls,
+            SnapshotView::Shelf | SnapshotView::ShelfEmpty => TabId::Shelf,
+            SnapshotView::Focus | SnapshotView::FocusIdle => TabId::Focus,
+            SnapshotView::Sport | SnapshotView::SportUpcoming | SnapshotView::SportPicker => TabId::Sport,
+            SnapshotView::System | SnapshotView::AppPicker => TabId::System,
+            SnapshotView::Clips | SnapshotView::ClipsEmpty => TabId::Clipboard,
+            SnapshotView::Notes | SnapshotView::NotesEmpty => TabId::Notes,
+            SnapshotView::Settings
+            | SnapshotView::SettingsIdle
+            | SnapshotView::SettingsModules
+            | SnapshotView::SettingsBehavior => TabId::Settings,
+            _ => TabId::Media,
         };
-        let (tab_ind_x, tab_ind_w) = compute_tab_rect(cfg, notch_w, active_tab).unwrap_or((12.0, 52.0));
+
+        let settings_page = match view {
+            SnapshotView::SettingsIdle => 1,
+            SnapshotView::SettingsModules => 2,
+            SnapshotView::SettingsBehavior => 3,
+            _ => 0,
+        };
 
         let mode = match view {
-            SnapshotView::PillIdle => NotchVisualMode::Idle,
-            SnapshotView::PillMuted => NotchVisualMode::Idle,
+            SnapshotView::PillMedia
+            | SnapshotView::PillSplitMedia
+            | SnapshotView::PillBezelMedia => NotchVisualMode::MediaCompact,
+            SnapshotView::PillVolume => NotchVisualMode::VolumeOsd,
+            SnapshotView::PillStarPrompt => NotchVisualMode::StarPrompt,
+            v if v.is_collapsed() => NotchVisualMode::Idle,
             _ => NotchVisualMode::Expanded,
         };
 
-        let mic_muted = matches!(view, SnapshotView::PillMuted);
+        let mic_muted = matches!(view, SnapshotView::PillMuted | SnapshotView::PillSplitMuted);
         let audio = AudioEngine::mock_for_snapshot(mic_muted);
         let mut focus = FocusEngine::mock_for_snapshot();
-        if matches!(view, SnapshotView::PillIdle | SnapshotView::PillMuted) {
-            focus.running = false;
-            focus.remaining_secs = focus.duration_secs;
+        if !matches!(
+            view,
+            SnapshotView::Focus | SnapshotView::PillFocusBar | SnapshotView::PillSplitFocus
+        ) {
+            focus.reset();
         }
-        let vault = VaultEngine::mock_for_snapshot();
-        let sport = SportSnapshot::default();
-        let media = MediaSnapshot {
-            has_session: true,
-            is_playing: true,
-            is_audible: true,
-            is_app_muted: false,
-            is_video: false,
-            is_pinned: false,
-            is_fallback: false,
-            title: "Midnight City (Remastered)".to_string(),
-            artist: "M83 — Hurry Up, We're Dreaming".to_string(),
-            album: "Hurry Up, We're Dreaming".to_string(),
-            source: "Spotify".to_string(),
-            source_key: "spotify.exe".to_string(),
-            source_icon: None,
-            session_id: "spotify".to_string(),
-            session_count: 2,
-            session_index: 0,
-            sessions: vec![
-                SessionSummary {
-                    id: "spotify".to_string(),
-                    source: "Spotify".to_string(),
-                    source_key: "spotify.exe".to_string(),
-                    title: "Midnight City (Remastered)".to_string(),
-                    is_playing: true,
-                    is_audible: true,
-                    is_pinned: false,
-                    is_fallback: false,
-                },
-                SessionSummary {
-                    id: "brave".to_string(),
-                    source: "Brave".to_string(),
-                    source_key: "brave.exe".to_string(),
-                    title: "Designing Liquid Glass in Rust".to_string(),
-                    is_playing: false,
-                    is_audible: false,
-                    is_pinned: false,
-                    is_fallback: false,
-                },
-            ],
-            position_secs: 148.0,
-            duration_secs: 243.0,
-            playback_rate: 1.0,
-            can_play_pause: true,
-            can_prev: true,
-            can_next: true,
-            can_seek: true,
-            is_live_stream: false,
-            timeline_updated_at: Some(Instant::now()),
-            art_bgra: None,
-            art_mini_bgra: None,
-            art_aspect: 1.0,
-            art_version: 1,
-            art_tint: Some((0.96, 0.56, 0.30)),
+        let mut vault = VaultEngine::mock_for_snapshot();
+        if matches!(view, SnapshotView::ClipsEmpty) {
+            vault.clips.clear();
+        }
+        if matches!(view, SnapshotView::NotesEmpty) {
+            vault.notes.clear();
+        }
+        let shelf_items = if matches!(view, SnapshotView::Shelf) {
+            mock_shelf_items()
+        } else {
+            Vec::new()
+        };
+        let sport = if matches!(view, SnapshotView::Sport) {
+            mock_sport_snapshot()
+        } else if matches!(view, SnapshotView::SportUpcoming) {
+            let mut sp = mock_sport_snapshot();
+            sp.live_match = None;
+            sp
+        } else {
+            SportSnapshot::default()
+        };
+        let media = if matches!(
+            view,
+            SnapshotView::MediaEmpty | SnapshotView::PillSplitIdle | SnapshotView::PillSplitMuted
+        ) {
+            MediaSnapshot::default()
+        } else {
+            MediaSnapshot {
+                has_session: true,
+                is_playing: true,
+                is_audible: true,
+                is_app_muted: false,
+                is_video: false,
+                is_pinned: false,
+                is_fallback: false,
+                title: "Midnight City (Remastered)".to_string(),
+                artist: "M83 — Hurry Up, We're Dreaming".to_string(),
+                album: "Hurry Up, We're Dreaming".to_string(),
+                source: "Spotify".to_string(),
+                source_key: "spotify.exe".to_string(),
+                source_icon: None,
+                session_id: "spotify".to_string(),
+                session_count: 2,
+                session_index: 0,
+                sessions: vec![
+                    SessionSummary {
+                        id: "spotify".to_string(),
+                        source: "Spotify".to_string(),
+                        source_key: "spotify.exe".to_string(),
+                        title: "Midnight City (Remastered)".to_string(),
+                        is_playing: true,
+                        is_audible: true,
+                        is_pinned: false,
+                        is_fallback: false,
+                    },
+                    SessionSummary {
+                        id: "brave".to_string(),
+                        source: "Brave".to_string(),
+                        source_key: "brave.exe".to_string(),
+                        title: "Designing Liquid Glass in Rust".to_string(),
+                        is_playing: false,
+                        is_audible: false,
+                        is_pinned: false,
+                        is_fallback: false,
+                    },
+                ],
+                position_secs: 148.0,
+                duration_secs: 243.0,
+                playback_rate: 1.0,
+                can_play_pause: true,
+                can_prev: true,
+                can_next: true,
+                can_seek: true,
+                is_live_stream: false,
+                timeline_updated_at: Some(Instant::now()),
+                art_bgra: None,
+                art_mini_bgra: None,
+                art_aspect: 1.0,
+                art_version: 1,
+                art_tint: Some((0.96, 0.56, 0.30)),
+            }
         };
         let system = SystemSnapshot {
             data_version: 1,
@@ -552,8 +946,62 @@ impl HeadlessRenderer {
             gpu_util_pct: Some(22),
             gpu_vram_used_gb: Some(2.4),
             gpu_vram_total_gb: Some(8.0),
-            caffeine_on: true,
+            caffeine_on: !matches!(view, SnapshotView::PillSplitIdle | SnapshotView::PillIdle),
         };
+
+        let is_split = cfg.corner_style.is_split_dual()
+            && !is_expanded
+            && !matches!(view, SnapshotView::PillStarPrompt | SnapshotView::PillVolume);
+        let (notch_w, notch_h) = if is_expanded {
+            cfg.scale.expanded_size()
+        } else {
+            let f = cfg.scale.idle_width_factor();
+            let pill_h = (31.0 + scale_h_off + bezel_h_add).max(28.0);
+            match view {
+                SnapshotView::PillMedia
+                | SnapshotView::PillSplitMedia
+                | SnapshotView::PillBezelMedia => (284.0, (32.0 + scale_h_off + bezel_h_add).max(28.0)),
+                SnapshotView::PillFocusBar | SnapshotView::PillSplitFocus => {
+                    ((140.0 * f).round(), (25.0 + bezel_h_add).max(24.0))
+                }
+                SnapshotView::PillVolume => ((248.0 * f).round(), (32.0 + scale_h_off + bezel_h_add).max(28.0)),
+                SnapshotView::PillMuted => ((116.0 * f + 28.0 + 24.0).round(), pill_h),
+                SnapshotView::PillToast => (216.0, (32.0 + scale_h_off + bezel_h_add).max(30.0)),
+                SnapshotView::PillStarPrompt => ((344.0 * f).round(), (36.0 + bezel_h_add).max(34.0)),
+                _ => ((116.0 * f).round(), pill_h),
+            }
+        };
+        let wing_gap = if is_split { 6.0 } else { 0.0 };
+        let wing_w = if is_split {
+            compute_split_wing_width(cfg, mode, &media, &audio, &focus, &sport, &system, shelf_items.len())
+        } else {
+            0.0
+        };
+        let pair_w = notch_w + wing_gap + wing_w;
+        let expand_t = if is_expanded { 1.0 } else { 0.0 };
+        let nx = ((canvas_w - pair_w) * 0.5).round();
+        let ny = if cfg.corner_style.is_bezel_merged() {
+            0.0
+        } else {
+            ((canvas_h - notch_h) * 0.5).round()
+        };
+        let radius = if is_expanded {
+            cfg.corner_style.expanded_radius()
+        } else {
+            cfg.corner_style.collapsed_radius(notch_h)
+        };
+        let ear = if cfg.corner_style.is_bezel_merged() {
+            bezel_ear_radius(notch_h, expand_t)
+        } else {
+            0.0
+        };
+        let split_wing_rect = if is_split {
+            Some(Rect::new((nx + notch_w + wing_gap).round(), ny, wing_w.round(), notch_h))
+        } else {
+            None
+        };
+        let split_vis = if is_split { 1.0 } else { 0.0 };
+        let (tab_ind_x, tab_ind_w) = compute_tab_rect(cfg, notch_w, active_tab).unwrap_or((12.0, 52.0));
 
         unsafe {
             let target_props = D2D1_BITMAP_PROPERTIES1 {
@@ -636,6 +1084,37 @@ impl HeadlessRenderer {
                         true,
                     )?
                     .into()
+                } else if let Some(wr) = split_wing_rect {
+                    let g1: ID2D1Geometry = self
+                        .d2d_factory
+                        .CreateRoundedRectangleGeometry(&D2D1_ROUNDED_RECT {
+                            rect: D2D_RECT_F {
+                                left: nx,
+                                top: ny,
+                                right: nx + notch_w,
+                                bottom: ny + notch_h,
+                            },
+                            radiusX: radius,
+                            radiusY: radius,
+                        })?
+                        .into();
+                    let g2: ID2D1Geometry = self
+                        .d2d_factory
+                        .CreateRoundedRectangleGeometry(&D2D1_ROUNDED_RECT {
+                            rect: D2D_RECT_F {
+                                left: wr.x,
+                                top: wr.y,
+                                right: wr.x + wr.w,
+                                bottom: wr.y + wr.h,
+                            },
+                            radiusX: wr.h * 0.5,
+                            radiusY: wr.h * 0.5,
+                        })?
+                        .into();
+                    let arr = [Some(g1), Some(g2)];
+                    self.d2d_factory
+                        .CreateGeometryGroup(D2D1_FILL_MODE_WINDING, &arr)?
+                        .into()
                 } else {
                     self.d2d_factory
                         .CreateRoundedRectangleGeometry(&D2D1_ROUNDED_RECT {
@@ -693,8 +1172,45 @@ impl HeadlessRenderer {
                 app_icon_bitmaps: &self.app_icon_bitmaps,
                 media_source_icon_key: "",
                 media_source_icon_bmp: None,
+                svg_cache: &self.svg_cache,
                 dpi_scale: scale,
                 is_morphing: false,
+            };
+
+            let mock_controls = ControlsSnapshot {
+                brightness_pct: 84,
+                brightness_supported: true,
+                wifi_on: true,
+                wifi_available: true,
+                wifi_ssid: "Studio Wi-Fi".to_string(),
+                bluetooth_on: true,
+                bluetooth_available: true,
+                night_light_on: false,
+            };
+            let mock_lyrics = LyricsSnapshot {
+                track_key: "m83|midnight city".to_string(),
+                lines: vec![
+                    (120.0, "Waiting in a car, waiting for a ride in the dark".to_string()),
+                    (144.0, "The city is my church, it wraps me in the sparkling twilight".to_string()),
+                    (156.0, "Looking at the sky, neon lights are fading out tonight".to_string()),
+                ],
+            };
+
+            let mock_apps = vec![
+                InstalledApp { name: "Brave".into(), launch_target: String::new(), icon_key: "picker_0".into() },
+                InstalledApp { name: "Google Chrome".into(), launch_target: String::new(), icon_key: "picker_1".into() },
+                InstalledApp { name: "Steam".into(), launch_target: String::new(), icon_key: "picker_2".into() },
+                InstalledApp { name: "Discord".into(), launch_target: String::new(), icon_key: "picker_3".into() },
+                InstalledApp { name: "Spotify".into(), launch_target: String::new(), icon_key: "picker_4".into() },
+                InstalledApp { name: "VS Code".into(), launch_target: String::new(), icon_key: "picker_5".into() },
+                InstalledApp { name: "Terminal".into(), launch_target: String::new(), icon_key: "picker_6".into() },
+                InstalledApp { name: "Obsidian".into(), launch_target: String::new(), icon_key: "picker_7".into() },
+                InstalledApp { name: "Calculator".into(), launch_target: String::new(), icon_key: "picker_8".into() },
+            ];
+            let snap_toast = if matches!(view, SnapshotView::PillToast) {
+                Some(("All Microphones Muted", ToastKind::MicMuted, 1.0))
+            } else {
+                None
             };
 
             let inp = UiFrameInput {
@@ -705,8 +1221,8 @@ impl HeadlessRenderer {
                 notch_h,
                 radius,
                 expand_t,
-                split_wing_rect: None,
-                split_vis: 0.0,
+                split_wing_rect,
+                split_vis,
                 size_morphing: false,
                 tab_ind_x,
                 tab_ind_w,
@@ -714,29 +1230,44 @@ impl HeadlessRenderer {
                 tab_slide_dir: 1.0,
                 mode,
                 active_tab,
-                media_mixer_open: false,
-                mixer_scroll: 0,
-                settings_page: 0,
-                sport_picker_open: false,
+                media_mixer_open: matches!(view, SnapshotView::MediaMixer),
+                mixer_scroll: if matches!(view, SnapshotView::MediaMixer) { 1 } else { 0 },
+                settings_page,
+                sport_picker_open: matches!(view, SnapshotView::SportPicker),
                 sport_league_filter: 0,
                 sport_search_active: false,
                 sport_search_query: "",
+                app_picker_slot: if matches!(view, SnapshotView::AppPicker) { Some(2) } else { None },
+                app_picker_apps: &mock_apps,
+                app_picker_loading: false,
+                app_picker_scroll: 0,
+                app_picker_search_active: false,
+                app_picker_search_query: "",
+                note_input_active: false,
+                note_input_text: "",
+                caret_visible: true,
                 pinned: false,
                 hover_pos: None,
+                pressed_action: None,
+                pill_hover_t: 0.0,
                 dragging_tab: None,
                 dragging_vol_active: false,
+                dragging_bright_active: false,
                 dragging_seek_active: false,
                 dragging_focus_wheel: false,
-                focus_wheel_frac: 0.44,
+                focus_wheel_frac: focus.wheel_fraction(),
                 focus_pulse: 0.65,
                 focus_finish_wave: None,
                 focus_selected_day: None,
                 dragging_app_vol_key: None,
+                wave_phase: 1.4,
                 cfg,
                 pal,
                 media: &media,
+                lyrics: &mock_lyrics,
+                controls: &mock_controls,
                 audio: &audio,
-                shelf_items: &[],
+                shelf_items: &shelf_items,
                 shelf_scroll: 0,
                 focus: &focus,
                 sport: &sport,
@@ -745,7 +1276,9 @@ impl HeadlessRenderer {
                 vault: &vault,
                 clips_scroll: 0,
                 notes_scroll: 0,
-                toast: None,
+                toast: snap_toast,
+                update_state: &UpdateState::Idle,
+                star_prompt_t: if matches!(view, SnapshotView::PillStarPrompt) { 1.0 } else { 0.0 },
             };
 
             let mut hits = Vec::with_capacity(64);
@@ -818,33 +1351,87 @@ impl HeadlessRenderer {
 
 fn parse_theme_filter(s: &str) -> Vec<ThemeId> {
     match s.to_ascii_lowercase().as_str() {
-        "obsidian" => vec![ThemeId::ObsidianOled],
-        "glass" | "liquidglass" | "liquid" => vec![ThemeId::LiquidGlass],
-        "graphite" | "console" => vec![ThemeId::GraphiteVelvet],
+        "oled" | "obsidian" => vec![ThemeId::Oled],
+        "velvet" | "glass" | "liquidglass" | "liquid" => vec![ThemeId::Velvet],
         _ => ThemeId::ALL.to_vec(),
     }
 }
 
 fn parse_view_filter(s: &str) -> Vec<SnapshotView> {
     match s.to_ascii_lowercase().as_str() {
+        "audit" => SnapshotView::audit().to_vec(),
         "media" => vec![SnapshotView::Media],
+        "media_empty" => vec![SnapshotView::MediaEmpty],
+        "media_mixer" | "mixer" => vec![SnapshotView::MediaMixer],
+        "controls" => vec![SnapshotView::Controls],
+        "shelf" => vec![SnapshotView::Shelf],
+        "shelf_empty" => vec![SnapshotView::ShelfEmpty],
         "focus" => vec![SnapshotView::Focus],
+        "focus_idle" => vec![SnapshotView::FocusIdle],
+        "sport" => vec![SnapshotView::Sport],
+        "sport_picker" => vec![SnapshotView::SportPicker],
         "system" => vec![SnapshotView::System],
+        "clips" => vec![SnapshotView::Clips],
+        "clips_empty" => vec![SnapshotView::ClipsEmpty],
+        "notes" => vec![SnapshotView::Notes],
+        "notes_empty" => vec![SnapshotView::NotesEmpty],
         "settings" => vec![SnapshotView::Settings],
-        "pill" | "idle" => vec![SnapshotView::PillIdle, SnapshotView::PillMuted],
+        "settings_all" => vec![
+            SnapshotView::Settings,
+            SnapshotView::SettingsIdle,
+            SnapshotView::SettingsModules,
+            SnapshotView::SettingsBehavior,
+        ],
+        "empty" => vec![
+            SnapshotView::MediaEmpty,
+            SnapshotView::ShelfEmpty,
+            SnapshotView::SportPicker,
+            SnapshotView::ClipsEmpty,
+            SnapshotView::NotesEmpty,
+        ],
+        "pills" => vec![
+            SnapshotView::PillIdle,
+            SnapshotView::PillMuted,
+            SnapshotView::PillMedia,
+            SnapshotView::PillFocusBar,
+            SnapshotView::PillVolume,
+            SnapshotView::PillSplitIdle,
+            SnapshotView::PillSplitMedia,
+            SnapshotView::PillSplitMuted,
+            SnapshotView::PillSplitFocus,
+            SnapshotView::PillBezelMedia,
+        ],
+        "pill" | "idle" => vec![SnapshotView::PillIdle, SnapshotView::PillMuted, SnapshotView::PillToast],
         "pill_idle" => vec![SnapshotView::PillIdle],
         "pill_muted" => vec![SnapshotView::PillMuted],
+        "pill_toast" => vec![SnapshotView::PillToast],
+        "pill_star" | "star" => vec![SnapshotView::PillStarPrompt],
+        "new" => vec![SnapshotView::PillStarPrompt, SnapshotView::SettingsBehavior],
+        "sport_upcoming" => vec![SnapshotView::SportUpcoming],
+        "app_picker" => vec![SnapshotView::AppPicker],
+        "fixes" => vec![
+            SnapshotView::PillToast,
+            SnapshotView::MediaMixer,
+            SnapshotView::SportUpcoming,
+            SnapshotView::Controls,
+            SnapshotView::AppPicker,
+            SnapshotView::Notes,
+            SnapshotView::NotesEmpty,
+            SnapshotView::Clips,
+        ],
         _ => SnapshotView::all().to_vec(),
     }
 }
 
 fn parse_accent(s: &str) -> AccentId {
     match s.to_ascii_lowercase().as_str() {
+        "cyan" | "aqua" => AccentId::Cyan,
         "emerald" => AccentId::Emerald,
         "ice" | "iceblue" | "blue" => AccentId::IceBlue,
         "amber" | "gold" => AccentId::Amber,
         "crimson" | "red" => AccentId::Crimson,
-        _ => AccentId::Silver,
+        "silver" => AccentId::Silver,
+        _ => AccentId::Cyan,
     }
 }
 
@@ -941,24 +1528,31 @@ pub fn run_snapshot_cli(args: &[String]) -> Result<(), String> {
         let mut count = 0usize;
         for theme in themes {
             let t_slug = match theme {
-                ThemeId::ObsidianOled => "obsidian",
-                ThemeId::LiquidGlass => "glass",
-                ThemeId::GraphiteVelvet => "graphite",
+                ThemeId::Velvet => "velvet",
+                ThemeId::Oled => "oled",
             };
-            let mut cfg = OnyxConfig::default();
-            cfg.theme = theme;
-            cfg.accent = accent;
-            cfg.corner_style = corner;
-            cfg.scale = scale_mode;
-            cfg.idle_style = IdleStyle::ClockOnly;
-            cfg.border_level = border_arg;
+            let cfg = OnyxConfig {
+                theme,
+                accent,
+                corner_style: corner,
+                scale: scale_mode,
+                idle_style: IdleStyle::ClockOnly,
+                border_level: border_arg,
+                ..OnyxConfig::default()
+            };
             let pal = ThemePalette::from_config(&cfg);
 
             let (ew, eh) = cfg.scale.expanded_size();
             for &view in &views {
-                let (cw, ch) = match view {
-                    SnapshotView::PillIdle | SnapshotView::PillMuted => (320.0, 84.0),
-                    _ => (ew + 64.0, eh + 64.0),
+                let (cw, ch) = if view.is_collapsed() {
+                    match view {
+                        SnapshotView::PillSplitMedia | SnapshotView::PillStarPrompt => (440.0, 84.0),
+                        SnapshotView::PillMedia | SnapshotView::PillBezelMedia | SnapshotView::PillVolume => (380.0, 84.0),
+                        SnapshotView::PillSplitIdle | SnapshotView::PillSplitMuted | SnapshotView::PillSplitFocus => (360.0, 84.0),
+                        _ => (320.0, 84.0),
+                    }
+                } else {
+                    (ew + 64.0, eh + 64.0)
                 };
                 let filename = format!("{}_{}.png", t_slug, view.slug());
                 let path = out_dir.join(&filename);

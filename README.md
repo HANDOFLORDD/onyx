@@ -1,83 +1,91 @@
 <div align="center">
 
-<img src="assets/onyx-logo.png" width="136" height="136" alt="Onyx logo" />
+<img src="assets/rustynotch-logo.png" width="136" height="136" alt="RustyNotch logo" />
 
-# ONYX
+# RUSTYNOTCH
 
-### The Native Rust Dynamic Island & Desktop Notch for Windows 11
-**Think NotchNook + Boring Notch + EarTrumpet + Dropover — rebuilt from scratch in a ~1.8 MB pure-Rust binary**
+### The Ultra-Lightweight Native Rust Dynamic Island & Desktop Notch for Windows 11
+**Formerly Onyx — rebuilt in v5.0 from the ground up in a ~1.9 MB pure-Rust Direct2D binary**
 
-[![Release](https://img.shields.io/github/v/release/HANDOFLORDD/onyx?color=10b981&label=Download&style=for-the-badge)](https://github.com/HANDOFLORDD/onyx/releases/latest)
+[![Release](https://img.shields.io/github/v/release/HANDOFLORDD/onyx?color=e87a35&label=Download%20Beta&style=for-the-badge)](https://github.com/HANDOFLORDD/onyx/releases/latest)
+[![Status](https://img.shields.io/badge/Status-Public%20Beta-f59e0b?style=for-the-badge)](#public-beta--contributing)
 [![Build](https://img.shields.io/github/actions/workflow/status/HANDOFLORDD/onyx/ci.yml?branch=main&label=CI&style=for-the-badge)](https://github.com/HANDOFLORDD/onyx/actions)
 [![Downloads](https://img.shields.io/github/downloads/HANDOFLORDD/onyx/total?color=0ea5e9&label=Downloads&style=for-the-badge)](https://github.com/HANDOFLORDD/onyx/releases)
-[![Binary Size](https://img.shields.io/badge/Binary%20Size-1.8%20MB-06b6d4?style=for-the-badge)](#onyx-vs-electron-notch-apps)
-[![Built with Rust](https://img.shields.io/badge/Pure%20Rust-Direct2D%20360Hz-f97316?style=for-the-badge&logo=rust&logoColor=white)](#building-from-source)
+[![Binary Size](https://img.shields.io/badge/Binary%20Size-1.9%20MB-06b6d4?style=for-the-badge)](#rustynotch-vs-electron-notch-apps)
+[![Built with Rust](https://img.shields.io/badge/Pure%20Rust-Direct2D%2060--360Hz-f97316?style=for-the-badge&logo=rust&logoColor=white)](#building-from-source)
 [![License: GPL-3.0](https://img.shields.io/badge/License-GPL--3.0-10b981?style=for-the-badge)](LICENSE)
 
 [![Listed on Rustyard](https://rustyard.store/badge.svg)](https://rustyard.store/apps/onyx/)
 
-[Download Latest Release (v4.4.0)](https://github.com/HANDOFLORDD/onyx/releases/latest) · [Rustyard Store](https://rustyard.store/apps/onyx/) · [Showcase](#three-material-worlds) · [Features](#everything-inside-the-notch) · [Comparison](#onyx-vs-electron-notch-apps) · [FAQ](#faq)
+[Download Latest Beta (v5.0.0)](https://github.com/HANDOFLORDD/onyx/releases/latest) · [Rustyard Store](https://rustyard.store/apps/onyx/) · [Showcase](#unified-velvet-glass--pure-oled) · [Features](#everything-inside-the-notch) · [Report a Bug](https://github.com/HANDOFLORDD/onyx/issues) · [FAQ](#faq)
 
 <br />
 
-<img src="assets/screenshots/liquid-glass-focus.png" width="88%" alt="Onyx Liquid Glass — macOS-grade frosted glass Focus Studio running natively in Rust Direct2D on Windows 11" />
+<img src="assets/screenshots/velvet-media.png" width="88%" alt="RustyNotch Velvet Glass Media Studio — Wavy seekbar, synced lyrics, artwork & studio volume running natively in Rust Direct2D on Windows 11" />
 
 <br />
 
-<img src="assets/screenshots/pill-status.png" width="460" alt="Onyx collapsed Dynamic Island pill showing Keep Awake, crisp clock, and 1-click crimson Mic-Muted badge" />
+<img src="assets/screenshots/split-pill-idle.png" width="460" alt="RustyNotch Split Island default pill — live clock plus 1-click Mic Mute and Caffeine companion wing" />
 
-<sub><i>Collapsed OLED Pill — 1-click Keep Awake mug, live clock, and unmistakable crimson Mic-Muted badge</i></sub>
+<sub><i>Default Split Island Pill — crisp clock paired with 1-click Mic Mute &amp; Caffeine companion wing</i></sub>
 
 </div>
 
 ---
 
-## Three Material Worlds
+> [!NOTE]
+> **Public Beta — Actively Developed:** **RustyNotch v5.0** is a full visual and architectural rework currently in **public beta**. We are actively testing, polishing, and shipping updates every week. If you run into any bug, have an idea to make it better, or want to contribute code, please open an [Issue](https://github.com/HANDOFLORDD/onyx/issues) or submit a Pull Request!
 
-Every theme in Onyx is a **complete architectural material system** — not just a palette swap — with native support for all **5 accent colors**, **5 shell geometries**, and **3 responsive scales**:
+---
+
+## Unified Velvet Glass & Pure OLED
+
+RustyNotch v5 replaces cluttered theme presets with **one refined, borderless design language** available in **Velvet Glass** (real WinRT GPU frosted dark acrylic) and **Pure OLED** (true `#000000` stealth with built-in OLED pixel shift) — paired with **6 native accents** (plus Windows accent sync), **5 shell geometries**, and **3 responsive scales**:
 
 <table>
   <tr>
     <td align="center" width="50%">
-      <img src="assets/screenshots/obsidian-focus.png" width="100%" alt="Onyx Obsidian OLED — Pure #000000 OLED Focus Studio with daily progress ring and 7-day streak rings" />
+      <img src="assets/screenshots/velvet-controls.png" width="100%" alt="RustyNotch Quick Controls — Native Volume, Output Switcher, DDC Brightness, Wi-Fi, Bluetooth, Caffeine, Mic, Snip, and Night Light" />
       <br />
-      <b>Obsidian OLED</b> — True <code>#000000</code> stealth with radial watch rings &amp; pixel shift
+      <b>Quick Controls Studio</b> — Volume, output switcher, hardware DDC/LCD brightness, Wi-Fi, Bluetooth, Caffeine &amp; Night Light
     </td>
     <td align="center" width="50%">
-      <img src="assets/screenshots/graphite-system.png" width="100%" alt="Onyx Graphite Velvet — Brushed cockpit telemetry with CPU, Memory, Storage, GPU rings and Quick-Launch Dock" />
+      <img src="assets/screenshots/velvet-system.png" width="100%" alt="RustyNotch System Telemetry — CPU, Memory, Storage, GPU rings and customizable Quick-Launch dock" />
       <br />
-      <b>Graphite Velvet</b> — Brushed hardware telemetry gauges &amp; customizable quick-launch dock
+      <b>System Telemetry &amp; Smart App Dock</b> — Live CPU, Memory, Storage, GPU gauges &amp; searchable Installed Apps picker
     </td>
   </tr>
   <tr>
     <td align="center" width="50%">
-      <img src="assets/screenshots/liquid-glass-media.png" width="100%" alt="Onyx Liquid Glass Media Studio — Now Playing, 5-band visualizer, Audio Output Device Switcher, and Studio Volume slider" />
+      <img src="assets/screenshots/oled-focus.png" width="100%" alt="RustyNotch Pure OLED Focus Studio — True #000000 OLED Focus timer with scrub ruler, daily goal ring, and 7-day streak chart" />
       <br />
-      <b>Liquid Glass · Media Studio</b> — Real WinRT GPU frosted backdrop, per-app mixer &amp; 1-click output switcher
+      <b>Pure OLED · Focus Studio</b> — True <code>#000000</code> stealth, scrub ruler, Break mode, daily goal &amp; 7-day streaks
     </td>
     <td align="center" width="50%">
-      <img src="assets/screenshots/liquid-glass-settings.png" width="100%" alt="Onyx Style Studio — Live customization for Material Worlds, Accents, Shell Shape, Border Rim, and Notch Size" />
+      <img src="assets/screenshots/velvet-settings.png" width="100%" alt="RustyNotch Style Studio — Live switching for Velvet Glass, Pure OLED, accents, shell geometry, and notch size" />
       <br />
-      <b>Style Studio</b> — Instant live switching for Material Worlds, 5 accents, shell shapes &amp; notch size
+      <b>Style Studio &amp; 1-Click Updates</b> — Live surface, accent, shell shape, scale, and built-in GitHub self-updater
     </td>
   </tr>
 </table>
 
 ---
 
-## Why Onyx?
+## Why RustyNotch?
 
-Most Dynamic Island / Notch apps on Windows wrap an entire Chromium browser (Electron / WebView2), burning **200–500 MB of RAM**, stuttering at 30–60 FPS, blocking mouse clicks underneath, and tanking FPS in fullscreen games.
+Most Dynamic Island / Notch apps on Windows wrap Chromium (Electron / WebView2), burning **200–500 MB of RAM**, lagging at 30–60 FPS, blocking mouse clicks underneath, and hurting FPS in fullscreen games.
 
-**Onyx** is engineered from the ground up in **100% pure Rust** on **Direct2D + DirectComposition + DirectWrite + WASAPI** — zero Electron, zero WebView2, zero Node, zero accounts, and zero telemetry.
+**RustyNotch** is built from scratch in **100% pure Rust** on **Direct2D + DirectComposition + DirectWrite + WASAPI** — zero Electron, zero WebView2, zero Node, zero accounts, and zero telemetry.
 
-Hover the top center of your screen (or press `Ctrl + Alt + O`) to smoothly expand a modular desktop command hub — then watch it melt back into a razor-clean pill that **completely vanishes in fullscreen games at ~0% CPU**.
+Hover the top center of your monitor (or press `Ctrl + Alt + O`) to smoothly glide open a modular desktop command hub — then watch it melt back into a whisper-clean Split Island pill that **completely vanishes in fullscreen games at ~0% CPU**.
 
-- **~1.8 MB standalone `.exe`** — no runtimes, no browser engine, no background Electron servers.
-- **~15–20 MB private RAM** idle & **true 60–360 Hz VSync spring physics** locked to `DwmFlush`.
-- **Gaming Zero-Resource Mode** — automatically hides the window, trims working set, and pauses background pollers the instant you enter any fullscreen or borderless game.
-- **Exact Dynamic Hitbox (`SetWindowRgn`)** — clicks around or underneath the collapsed pill pass straight through to your desktop and browser tabs.
-- **100% Free & Open Source (`GPL-3.0-or-later`)** — zero paywalls, zero sign-ins, zero tracking, works offline with all settings saved locally in `%APPDATA%\Onyx\config.json`.
+- **~1.9 MB single `.exe`** — zero runtimes, zero browser engine, native Windows icon baked directly into the binary.
+- **~15 MB private RAM idle & ~0.0% idle CPU** — measured live on `2560×1440 @ 360 Hz`.
+- **Adaptive 60–360 Hz VSync** — automatically adapts to every monitor's native resolution, DPI, and maximum refresh rate via `DwmFlush`.
+- **Gaming Zero-Resource Mode** — automatically hides the window, trims working set, and pauses background pollers the instant you launch any fullscreen or borderless game.
+- **Exact Dynamic Click-Through Hitbox (`SetWindowRgn`)** — clicks around or outside the collapsed pill pass straight through to your desktop and browser tabs.
+- **1-Click Built-In Self-Updater** — check and install future releases straight from *Settings → Behavior* or the tray menu over HTTPS with automatic SHA-256 checksum verification.
+- **100% Free & Open Source (`GPL-3.0-or-later`)** — zero paywalls, zero sign-ins, zero tracking, works offline with all settings stored locally in `%APPDATA%\RustyNotch\config.json` (automatically migrates existing `%APPDATA%\Onyx\` configs!).
 
 ---
 
@@ -85,34 +93,35 @@ Hover the top center of your screen (or press `Ctrl + Alt + O`) to smoothly expa
 
 Grab the latest Windows 10/11 (x64) build from [**GitHub Releases**](https://github.com/HANDOFLORDD/onyx/releases/latest):
 
-1. **Windows Installer (Recommended):** Download **`OnyxSetup-v4.4.0-x64.exe`** → Next → Install.
-   - Clean per-user install into `%LOCALAPPDATA%\Programs\Onyx` (**no admin rights required**).
-   - Optional *"Start Onyx automatically when Windows starts"* checkbox built in.
+1. **Windows Installer (Recommended):** Download **`RustyNotchSetup-v5.0.0-x64.exe`** → Next → Install.
+   - Clean per-user install (**no admin rights required**), seamlessly upgrades existing Onyx installs.
+   - Optional *"Start RustyNotch automatically when Windows starts"* checkbox built in.
 2. **Rustyard Store:** Install directly from [**Rustyard**](https://rustyard.store/apps/onyx/) (verified GitHub Actions provenance + VirusTotal scanned).
-3. **Portable ZIP:** Download **`Onyx-v4.4.0-win64-portable.zip`** → extract anywhere → double-click **`onyx.exe`**.
-4. **Scoop (CLI):**
+3. **Portable ZIP:** Download **`Onyx-v5.0.0-win64-portable.zip`** → extract anywhere → double-click **`onyx.exe`**.
+4. **Standalone EXE:** Download **`RustyNotch-v5.0.0-x64.exe`** and run directly — future updates work in 1 click from inside the app.
+5. **Scoop (CLI):**
    ```powershell
    scoop bucket add handoflordd https://github.com/HANDOFLORDD/scoop-bucket
    scoop install handoflordd/onyx
    ```
 
-> **SmartScreen note:** Because Onyx is an independent free open-source release without a paid EV code-signing certificate, Windows SmartScreen may show a one-time *"More info → Run anyway"* prompt on first launch. Every official release is built in GitHub Actions with **GitHub Build Provenance Attestation** and `SHA256SUMS.txt`, or you can compile straight from source in under 30 seconds below.
+> **SmartScreen note:** Because RustyNotch is an independent free open-source project without a paid EV code-signing certificate, Windows SmartScreen may show a one-time *"More info → Run anyway"* prompt on first launch. Every official release is built in GitHub Actions with **GitHub Build Provenance Attestation** and `SHA256SUMS.txt`, or you can compile straight from source in under 30 seconds below.
 
 ---
 
-## Onyx vs. Electron / WebView2 Notch Apps
+## RustyNotch vs. Electron / WebView2 Notch Apps
 
-| | **Onyx (v4.4)** | Typical Electron / WebView2 Notch Apps |
+| | **RustyNotch (v5.0 Beta)** | Typical Electron / WebView2 Notch Apps |
 | --- | --- | --- |
 | **Rendering Engine** | **Pure Rust + Direct2D + DirectComposition** | Chromium / Electron / WebView2 |
-| **Binary Size** | **~1.8 MB single `.exe`** | 80 – 250 MB |
-| **Idle Memory (Private)** | **~15 – 20 MB** | 200 – 500+ MB |
-| **Animation Frame Rate** | **Native 60–360 Hz VSync (`DwmFlush`)** | 30–60 FPS web DOM lag |
+| **Binary Size** | **~1.9 MB single `.exe`** | 80 – 250 MB |
+| **Idle Memory (Private)** | **~15 MB** | 200 – 500+ MB |
+| **Refresh Rate & DPI** | **Adaptive 60–360 Hz VSync (`DwmFlush`)** | 30–60 FPS web DOM lag |
 | **Gaming Mode** | **Auto-hides completely + trims RAM + 0% GPU** | Stays rendered / steals focus or FPS |
 | **Click-Through Hitbox** | **Exact dynamic `SetWindowRgn` region** | Invisible overlay blocks browser tabs |
+| **Quick Controls** | **Native DDC/LCD brightness, Wi-Fi, Bluetooth, Night Light** | Limited or missing |
 | **Per-App Audio Mixer** | **Native WASAPI mixer + 1-click output switcher** | Master volume only (or broken) |
-| **Global Mic-Mute Pill** | **Crimson muted-mic medallion + 1-click unmute** | None |
-| **Focus Studio** | **Tactile scrub ruler + Break mode + 7-day insights** | Basic countdown or none |
+| **Split Island Companion** | **1-click Mic Mute & Caffeine + animated status pill** | None |
 | **Live Sports Scores** | **Built-in (Football, NBA, NFL, NHL, MLB — zero API key)** | None |
 | **License & Privacy** | **100% Free & Open Source (GPL-3.0), zero telemetry** | Paid / freemium / analytics |
 
@@ -120,44 +129,26 @@ Grab the latest Windows 10/11 (x64) build from [**GitHub Releases**](https://git
 
 ## Everything Inside the Notch
 
-Every module can be **toggled on/off** and **drag-reordered** (press and hold any tab header to rearrange your dock!):
+Every module can be **toggled on/off** and **drag-reordered** (press and hold any tab icon to rearrange your dock!):
 
-- **Media Studio + Per-App WASAPI Mixer & Audio Output Switcher:**
-  - Native Windows SMTC + WASAPI audio oracle + Browser UI Automation truth verifier tracks YouTube, Spotify, Brave, Chrome, Edge, VLC, mpv, RustyStreams, and more — with crisp artwork, Arabic/RTL title shaping, live 5-band audio visualizer, smooth seek scrubbing, and multi-session switching.
-  - **1-Click Audio Output Selector & Per-App Mixer:** Cycle headphones, speakers, and USB DACs right from the Media deck, or toggle into the per-app mixer to adjust volume and mute Discord, Spotify, browsers, and games individually with real Windows app icons.
-- **Global Collapsed-Pill Status Badges:**
-  - **Instant Mic-Mute Indicator:** Muting your mic pins a crisp, high-contrast crimson medallion on the right side of the collapsed pill (clickable to unmute immediately) so you never talk into a muted mic on a call.
-  - **Keep Awake Indicator:** Toggling Awake pins a crisp golden coffee mug on the left side of the collapsed pill (clickable to turn off).
+- **Media Studio + Wavy Seekbar, Synced Lyrics & Per-App WASAPI Mixer:**
+  - Native Windows SMTC + WASAPI audio oracle + Browser UI Automation truth verifier tracks YouTube, Spotify, Brave, Chrome, Edge, VLC, mpv, RustyStreams, and more — with crisp artwork, Arabic/RTL title shaping, smooth wavy seek scrubbing, optional live synced lyrics (`lrclib.net`), and multi-session switching.
+  - **1-Click Audio Output Selector & Per-App Mixer:** Switch headphones, speakers, and USB DACs right from Media or Quick Controls, or open the per-app mixer to adjust volume and mute Discord, Spotify, browsers, and games individually with crisp Windows icons.
+- **Quick Controls Studio:**
+  - Instant master volume + audio output switcher, hardware **Monitor Brightness** slider (laptop LCD IOCTL + desktop DDC/CI), **Wi-Fi** SSID & toggle, **Bluetooth** toggle, **Caffeine** (Keep Awake), **Global Mic Mute**, **Screen Snip** (`Win + Shift + S`), and **Night Light**.
+- **Split Island Default Pill & Animated Notifications:**
+  - Displays a clean clock (or live media / focus / score) on the main pill with a companion right wing for 1-click **Mic Mute** and **Caffeine**. Changing any setting smoothly animates a full-pill confirmation banner with zero overlap.
 - **Focus Studio (Deep Work + Break Chronograph):**
-  - **Precision Scrub Ruler:** Drag directly across the tick ruler (or scroll the mouse wheel) to dial any Focus (`5m–180m`) or Break (`1m–60m`) session with instant end-time preview (`Ends 10:41 PM`).
-  - **Focus & Break Modes:** Dedicated Focus/Break switcher, universal activity tags (`Deep Work`, `Code`, `Study`, `Create`, `Read`, `Write`), live draining notch bar or classic countdown inside the collapsed pill, optional gentle completion chime, and 1-click `+5m` / `Save` / `Reset`.
-  - **Daily Goals & 7-Day Insights:** Saves completed sprints locally, tracks daily goal percentage and streaks, and adapts visually to each Material World (vertical glass columns in Liquid Glass, radial watch rings in Obsidian OLED).
+  - Precision scrub ruler (`5m–180m` Focus / `1m–60m` Break) with instant end-time preview, universal tags (`Deep Work`, `Code`, `Study`, `Create`, `Read`, `Write`), live draining notch bar or countdown in the collapsed pill, optional gentle completion chime, daily goals, and 7-day streak insights.
+- **System Telemetry & Smart Installed Apps Picker:**
+  - Live CPU, Memory, Storage, and GPU temperature/VRAM gauges (`nvidia-smi` / DXGI).
+  - **In-Notch Installed Apps Picker:** Click `+ Add App` to browse and search installed apps on your PC (Brave, Chrome, Steam, Discord, Spotify, Terminal, VS Code, etc.) with real full-color logos — or browse for any `.exe` / `.lnk`.
 - **File Shelf (AirDrop / Dropover-Style Drop Zone):**
-  - Drag any file, folder, or screenshot straight onto the notch at the top of your screen. It stays parked in the Shelf while you switch windows — then drag it right back out wherever you want.
+  - Drag any file, folder, or screenshot straight onto the notch at the top of your screen, switch windows, and drag it right back out wherever you need it.
+- **Clipboard Vault & To-Do List:**
+  - Local clipboard history with 1-click copy & pin, plus a fast To-Do list supporting **direct manual typing** *and* **1-click `+ Save Clip`** from your clipboard.
 - **Live Multi-Sport Scores & Matchday Reminders (Zero API Key):**
-  - Follow any team across **Football / Soccer, NBA, NFL, NHL, and MLB** with dark-calibrated HD crests, live score & clock pill, goal/score flash alerts, 5-game form strip, upcoming schedule in your local timezone, and optional **1h / 30m / 15m** pre-match alerts.
-- **System Telemetry & Customizable Quick-Launch Dock:**
-  - Live CPU load, RAM usage, Storage usage, GPU temperature/VRAM (`nvidia-smi` / DXGI), and real-time network sparkline.
-  - **Customizable Quick-Launch Slots:** Pin **any `.exe` or `.lnk` on your PC** (Files, Terminal, Discord, Spotify, VS Code, etc.) with automatic Windows icon extraction, alongside 1-click **Mic Mute**, **Keep Awake**, and **Screen Snip** (`Win + Shift + S`).
-- **Clipboard Vault & Quick Notes:**
-  - Automatic local clipboard history with 1-click copy & pin, plus lightweight scratchpad notes.
-- **Style Studio (`Themes & Style`):**
-  - **3 Architectural Material Worlds:** **Obsidian OLED** (`#000000` true black + OLED pixel shift), **Liquid Glass** (true GPU `HostBackdropBrush` frosted blur + skylight refraction), and **Graphite Velvet** (brushed cockpit hardware).
-  - **5 Accent Colors** (*Silver, Emerald, Ice, Amber, Crimson*) that natively adapt across all 3 material worlds, **5 Shell Shapes** (*Fluid Pill, Soft Round, Sharp Arch, Bezel Notch, Split Island*), **3 Scales** (*Compact, Standard, Spacious*), and **7 Idle Pill Modes**.
-
----
-
-## Live Multi-Sport Scores (Zero API Key Needed)
-
-**No sign-up, no API keys, and no config files required!**  
-Onyx pulls live scores, fixtures, standings, and dark-mode team crests directly from ESPN's free public read-only sports endpoints (`site.api.espn.com`) across:
-
-- **Football / Soccer** — La Liga, Premier League, Champions League, Serie A, Bundesliga, Ligue 1, Saudi Pro League, MLS, and clubs worldwide
-- **NBA** (Basketball) · **NFL** (American Football) · **NHL** (Hockey) · **MLB** (Baseball)
-
-Just open the **Sport** tab, pick a league filter (**Football / NBA / NFL / NHL / MLB**) or type any team name in the search box, and click your team. Everything converts automatically to your local timezone.
-
-*(Turning off the Sport module makes zero sports network requests.)*
+  - Follow any team across **Football / Soccer, NBA, NFL, NHL, and MLB** with dark-calibrated HD crests, live score & clock pill, goal/score flash alerts, 5-game form strip, upcoming schedule in your local timezone, and optional **1h / 30m / 15m** pre-match alerts. *(Turning off the Sport module makes zero sports network requests.)*
 
 ---
 
@@ -167,10 +158,10 @@ Just open the **Sport** tab, pick a league filter (**Football / NBA / NFL / NHL 
 | --- | --- |
 | Expand / collapse notch | **Hover top-center edge** or press **`Ctrl + Alt + O`** |
 | Instant mute toggle | **Middle-click** the collapsed pill |
-| Quick settings & theme menu | **Right-click** the collapsed pill or tray icon |
-| Toggle Mic Mute / Awake from pill | **Click** the crimson Mic-Muted badge or amber Awake mug directly on the collapsed pill |
-| Reorder tabs | **Press, hold & drag** any tab label left or right |
-| Dial Focus timer duration | **Drag across the ruler** or **scroll the mouse wheel** |
+| Quick settings, surface & update menu | **Right-click** the collapsed pill or tray icon |
+| Toggle Mic Mute / Caffeine | **Click** the right-hand Split Island wing directly |
+| Reorder tabs | **Press, hold & drag** any tab icon left or right |
+| Dial Focus timer duration | **Drag across the scrub bar** or **scroll the mouse wheel** |
 | Customize System app slots | **Click `+ Add App`** or **right-click** any quick-launch slot |
 
 ---
@@ -178,27 +169,27 @@ Just open the **Sport** tab, pick a league filter (**Football / NBA / NFL / NHL 
 ## FAQ
 
 <details>
-<summary><b>Does Onyx affect gaming FPS or trigger anti-cheat?</b></summary>
+<summary><b>Does RustyNotch affect gaming FPS or trigger anti-cheat?</b></summary>
 <br />
-No. Onyx runs purely in standard user-mode (no kernel drivers, no DLL injection, no game hooks). When <b>Gaming Zero-Resource Mode</b> is enabled (on by default), Onyx detects fullscreen/borderless games, hides its window completely, pauses background pollers, and trims its working set to ~0% CPU / 0% GPU.
+No. RustyNotch runs purely in standard user-mode (no kernel drivers, no DLL injection, no game hooks). When <b>Gaming Zero-Resource Mode</b> is enabled (on by default), RustyNotch detects fullscreen/borderless games, hides its window completely, pauses background pollers, and trims its working set to ~0% CPU / 0% GPU.
 </details>
 
 <details>
-<summary><b>Is Onyx safe for OLED monitors?</b></summary>
+<summary><b>Is RustyNotch safe for OLED monitors?</b></summary>
 <br />
-Yes. The default <b>Obsidian OLED</b> theme uses true <code>#000000</code> pixels, subtle dim typography, and optional built-in <b>OLED Pixel Shift</b> that gently shifts the idle pill to prevent static burn-in.
+Yes. Switch to <b>Pure OLED</b> in Style Studio for true <code>#000000</code> pixels, subtle dim typography, and built-in <b>OLED Pixel Shift</b> that gently shifts the idle pill every 5 minutes to prevent static burn-in.
 </details>
 
 <details>
-<summary><b>Does Onyx send any telemetry or require an account?</b></summary>
+<summary><b>Does RustyNotch send any telemetry or require an account?</b></summary>
 <br />
-Never. Zero telemetry, zero analytics, zero login. All core features work completely offline, and the only optional outbound requests Onyx ever makes are read-only JSON/crest fetches to ESPN's public endpoints when you have the <b>Sport</b> tab enabled. All settings, focus history, and clipboard vault data stay 100% local under <code>%APPDATA%\Onyx\</code>.
+Never. Zero telemetry, zero analytics, zero login. All core features work completely offline. Optional outbound HTTPS requests occur only for features you enable or trigger: ESPN public read-only sports endpoints (when <b>Sport</b> is enabled), <code>lrclib.net</code> (when <b>Synced Lyrics</b> is enabled), and GitHub Releases (only when you explicitly click <b>Check for Updates</b>). All settings, focus history, and clipboard data stay 100% local under <code>%APPDATA%\RustyNotch\</code>.
 </details>
 
 <details>
-<summary><b>Why did Windows SmartScreen warn me on the installer?</b></summary>
+<summary><b>What happened to my old Onyx settings when upgrading to RustyNotch v5.0?</b></summary>
 <br />
-Onyx is a free community open-source project without a paid Authenticode certificate. Every official release is built directly by GitHub Actions with verifiable Build Provenance Attestation and <code>SHA256SUMS.txt</code>, and you can inspect every line of Rust source code and build the exact binary yourself in under 30 seconds.
+They migrate automatically on first launch — RustyNotch copies your existing <code>config.json</code>, <code>vault.json</code>, <code>focus_stats.json</code>, and cached club crests from <code>%APPDATA%\Onyx\</code> to <code>%APPDATA%\RustyNotch\</code> without touching the old folder.
 </details>
 
 ---
@@ -210,22 +201,26 @@ Requires Windows 10/11 (x64) and [Rust](https://rustup.rs/) (stable MSVC toolcha
 ```powershell
 git clone https://github.com/HANDOFLORDD/onyx.git
 cd onyx
-cargo build --release
+cargo build --release --locked
 .\target\release\onyx.exe
 ```
 
-All user preferences, focus history, and caches are stored locally under `%APPDATA%\Onyx\`.
+All user preferences, focus history, and caches are stored locally under `%APPDATA%\RustyNotch\`.
 
 ---
 
-## Support & Contributing
+## Public Beta & Contributing
 
-If Onyx replaced a 300 MB Electron utility on your desktop, **drop a star ⭐ on this repo** so more Windows users can find it!  
-Pull requests, bug reports, new themes, and feature ideas are always welcome via [GitHub Issues](https://github.com/HANDOFLORDD/onyx/issues).
+**RustyNotch v5.0 is currently in active public beta!** We are actively testing and improving every module.
+
+- **Found a bug or weird edge case?** Open a [GitHub Issue](https://github.com/HANDOFLORDD/onyx/issues) with your Windows version and monitor setup.
+- **Have a feature idea or UX tweak?** Tell us in [Issues](https://github.com/HANDOFLORDD/onyx/issues) — community feedback shapes every release.
+- **Want to contribute?** Pull requests for fixes, polish, and new integrations are always welcome!
+- **Enjoying RustyNotch?** Drop a **⭐ Star on GitHub** to help more Windows users discover lightweight native Rust apps!
 
 ### License
 
-Onyx is licensed under the **GNU General Public License v3.0 or later (`GPL-3.0-or-later`)** — see [`LICENSE`](LICENSE).
+RustyNotch is licensed under the **GNU General Public License v3.0 or later (`GPL-3.0-or-later`)** — see [`LICENSE`](LICENSE).
 
 - Free to download, inspect, fork, modify, and contribute pull requests.
-- Strong copyleft: nobody can take Onyx closed-source or lock forks behind a paywall — any modified or redistributed version **must** remain free and open source under GPL-3.0.
+- Strong copyleft: any modified or redistributed version **must** remain free and open source under GPL-3.0.

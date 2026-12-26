@@ -111,6 +111,7 @@ impl BrowserTruthInspector {
 
     /// Cross-checks a browser SMTC session against the live browser tabs via Windows UI Automation.
     /// Zero-cost bypass (~0.00ms) when the visible window title already agrees with SMTC.
+    #[allow(clippy::too_many_arguments)]
     pub fn verify_smtc(
         &mut self,
         source_key: &str,
@@ -479,7 +480,7 @@ fn winhttp_get_https(host: &str, path: &str) -> Option<Vec<u8>> {
     if host != "www.youtube.com" && host != "i.ytimg.com" {
         return None;
     }
-    let ua: Vec<u16> = "OnyxNotch/4.3".encode_utf16().chain(Some(0)).collect();
+    let ua: Vec<u16> = "RustyNotch/5.0".encode_utf16().chain(Some(0)).collect();
     let host_w: Vec<u16> = host.encode_utf16().chain(Some(0)).collect();
     let path_w: Vec<u16> = path.encode_utf16().chain(Some(0)).collect();
     let verb_w: Vec<u16> = "GET".encode_utf16().chain(Some(0)).collect();

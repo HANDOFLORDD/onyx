@@ -4,39 +4,53 @@ mod audio;
 mod browser_truth;
 mod compositor;
 mod config;
+mod controls;
 mod focus;
 mod gaming;
 mod icons;
+mod lyrics;
 mod media;
 mod shelf;
 mod snapshot;
 mod sport;
+mod svg_icons;
 mod system;
 mod theme;
 mod ui;
+mod ui_pills;
+mod ui_tabs;
+mod updater;
 mod vault;
 
 use crate::audio::AudioEngine;
-use crate::compositor::GpuCompositor;
+use crate::compositor::{dip_to_phys_px, GpuCompositor};
 use crate::config::{
-    bezel_ear_radius, IdleStyle, NotchScale, OnyxConfig, QuickAppSlot, SplitWingMode, TabId,
-    ThemeId,
+    bezel_ear_radius, current_unix_secs, is_star_prompt_due, next_star_prompt_unix, CornerStyle,
+    IdleStyle, NotchScale, OnyxConfig, QuickAppSlot, SplitWingMode, TabId, ThemeId,
 };
+use crate::controls::{ControlsEngine, ControlsSnapshot};
 use crate::focus::{FocusEngine, FocusMode};
 use crate::gaming::{detect_foreground_context, trim_working_set};
 use crate::icons::IconBuffer;
+use crate::lyrics::{LyricsEngine, LyricsSnapshot};
 use crate::media::{spawn_media_worker, MediaCmd, MediaSnapshot, SharedMediaPeak};
 use crate::shelf::ShelfManager;
 use crate::sport::{spawn_sport_worker, SportCmd, SportSnapshot, CLUB_PRESETS};
 use crate::system::{
-    dock_slot_icon_key, extract_quick_app_icon, launch_quick_app, load_dock_app_icons,
-    pick_quick_app_dialog, set_caffeine, spawn_system_worker, trigger_snip, SystemSnapshot,
+    discover_installed_apps, dock_slot_icon_key, extract_quick_app_icon, launch_quick_app,
+    load_dock_app_icons, pick_quick_app_dialog, set_caffeine, spawn_system_worker, trigger_snip,
+    InstalledApp, SystemSnapshot,
 };
 use crate::theme::ThemePalette;
 use crate::ui::{
-    clips_visible_rows, compute_split_wing_width, compute_tab_rect, compute_tab_rects,
-    mixer_visible_rows, notes_visible_rows, render_notch_frame, shelf_grid, HitTarget,
-    NotchVisualMode, Rect, UiAction, UiFrameInput,
+    app_picker_grid, classify_toast, clips_visible_rows, compute_split_wing_width,
+    compute_tab_rect, compute_tab_rects, mixer_visible_rows, notes_visible_rows,
+    render_notch_frame, shelf_grid, HitTarget, NotchVisualMode, Rect, ToastKind, UiAction,
+    UiFrameInput,
+};
+use crate::updater::{
+    handle_post_update_startup, open_url_in_browser, spawn_check_and_update, UpdateEvent,
+    UpdateState, GITHUB_REPO_URL, WM_UPDATE_WAKE,
 };
 use crate::vault::VaultEngine;
 
@@ -45,12 +59,13 @@ use std::sync::{mpsc, Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use windows::core::{w, PCWSTR};
-use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, WPARAM};
-use windows::Win32::Graphics::Dwm::DwmFlush;
+use windows::Win32::Foundation::{CloseHandle, HANDLE, HWND, LPARAM, LRESULT, POINT, WPARAM};
+use windows::Win32::Graphics::Dwm::{DwmFlush, DwmGetCompositionTimingInfo, DWM_TIMING_INFO};
 use windows::Win32::Graphics::Gdi::{
-    CombineRgn, CreateEllipticRgn, CreateRectRgn, CreateRoundRectRgn, DeleteObject,
-    GetMonitorInfoW, MonitorFromPoint, ScreenToClient, SetWindowRgn, MONITORINFO,
-    MONITOR_DEFAULTTOPRIMARY, RGN_AND, RGN_DIFF, RGN_OR,
+    CombineRgn, CreateBitmap, CreateEllipticRgn, CreateRectRgn, CreateRoundRectRgn, DeleteObject,
+    EnumDisplaySettingsW, GetMonitorInfoW, MonitorFromPoint, MonitorFromWindow, ScreenToClient,
+    SetWindowRgn, DEVMODEW, ENUM_CURRENT_SETTINGS, MONITORINFO, MONITORINFOEXW,
+    MONITOR_DEFAULTTONEAREST, MONITOR_DEFAULTTOPRIMARY, RGN_AND, RGN_DIFF, RGN_OR,
 };
 use windows::Win32::System::DataExchange::{
     AddClipboardFormatListener, RemoveClipboardFormatListener,
@@ -60,28 +75,28 @@ use windows::Win32::System::Ole::{OleInitialize, OleUninitialize};
 use windows::Win32::System::Threading::CreateMutexW;
 use windows::Win32::UI::Controls::WM_MOUSELEAVE;
 use windows::Win32::UI::HiDpi::{
-    GetDpiForWindow, SetProcessDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2,
+    GetDpiForMonitor, GetDpiForWindow, SetProcessDpiAwarenessContext,
+    DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, MDT_EFFECTIVE_DPI,
 };
 use windows::Win32::UI::Input::KeyboardAndMouse::{
-    RegisterHotKey, ReleaseCapture, SetCapture, TrackMouseEvent, UnregisterHotKey,
+    RegisterHotKey, ReleaseCapture, SetCapture, SetFocus, TrackMouseEvent, UnregisterHotKey,
     HOT_KEY_MODIFIERS, MOD_ALT, MOD_CONTROL, TME_LEAVE, TRACKMOUSEEVENT,
 };
 use windows::Win32::UI::Shell::{
     Shell_NotifyIconW, NIF_ICON, NIF_MESSAGE, NIF_TIP, NIM_ADD, NIM_DELETE, NOTIFYICONDATAW,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    AppendMenuW, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyMenu, DestroyWindow,
-    DispatchMessageW, GetCursorPos, KillTimer, LoadCursorW, LoadIconW, PeekMessageW,
-    PostQuitMessage, RegisterClassW, SetCursor, SetForegroundWindow, SetTimer, SetWindowPos,
-    ShowWindow, TrackPopupMenu, TranslateMessage, CW_USEDEFAULT, HTCLIENT, HTTRANSPARENT,
-    HWND_TOPMOST, IDC_ARROW, IDC_HAND, IDC_SIZEWE, IDI_APPLICATION, MF_CHECKED, MF_SEPARATOR,
-    MF_STRING,
-    MF_UNCHECKED, MSG, PM_REMOVE, SWP_NOACTIVATE, SW_HIDE, SW_SHOWNOACTIVATE, TPM_BOTTOMALIGN,
-    TPM_LEFTALIGN, TPM_RETURNCMD, WM_CAPTURECHANGED, WM_CHAR, WM_CLIPBOARDUPDATE, WM_CLOSE,
-    WM_DESTROY, WM_DPICHANGED, WM_HOTKEY, WM_KEYDOWN, WM_LBUTTONDOWN, WM_LBUTTONUP,
-    WM_MBUTTONDOWN, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NCHITTEST, WM_RBUTTONUP, WM_SETCURSOR,
-    WM_TIMER, WM_USER, WNDCLASSW, WS_EX_NOACTIVATE, WS_EX_NOREDIRECTIONBITMAP, WS_EX_TOOLWINDOW,
-    WS_EX_TOPMOST, WS_POPUP,
+    AppendMenuW, CreateIconIndirect, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyIcon,
+    DestroyMenu, DestroyWindow, DispatchMessageW, GetCursorPos, KillTimer, LoadCursorW, LoadIconW,
+    PeekMessageW, PostQuitMessage, RegisterClassW, SetCursor, SetForegroundWindow, SetTimer,
+    SetWindowPos, ShowWindow, TrackPopupMenu, TranslateMessage, CW_USEDEFAULT, HICON, HTCLIENT,
+    HTTRANSPARENT, HWND_TOPMOST, ICONINFO, IDC_ARROW, IDC_HAND, IDC_SIZEWE, IDI_APPLICATION,
+    MF_CHECKED, MF_SEPARATOR, MF_STRING, MF_UNCHECKED, MSG, PM_REMOVE, SWP_NOACTIVATE, SW_HIDE,
+    SW_SHOWNOACTIVATE, TPM_BOTTOMALIGN, TPM_LEFTALIGN, TPM_RETURNCMD, WM_CAPTURECHANGED, WM_CHAR,
+    WM_CLIPBOARDUPDATE, WM_CLOSE, WM_DESTROY, WM_DISPLAYCHANGE, WM_DPICHANGED, WM_HOTKEY,
+    WM_KEYDOWN, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONDOWN, WM_MOUSEMOVE, WM_MOUSEWHEEL,
+    WM_NCHITTEST, WM_RBUTTONUP, WM_SETCURSOR, WM_TIMER, WM_USER, WNDCLASSW, WS_EX_NOACTIVATE,
+    WS_EX_NOREDIRECTIONBITMAP, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
 };
 
 const WM_TRAYICON: u32 = WM_USER + 42;
@@ -168,9 +183,126 @@ struct TabDragState {
     moved: bool,
 }
 
+/// Native hardware profile of the active monitor (exact physical resolution, DPI scale, & refresh Hz).
+#[derive(Clone, Copy, Debug)]
+struct DisplayProfile {
+    width_px: i32,
+    height_px: i32,
+    dpi: f32,
+    refresh_hz: u32,
+}
+
+impl DisplayProfile {
+    fn detect(hwnd: HWND) -> Self {
+        unsafe {
+            let mon = {
+                let m = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
+                if m.is_invalid() {
+                    MonitorFromPoint(POINT { x: 0, y: 0 }, MONITOR_DEFAULTTOPRIMARY)
+                } else {
+                    m
+                }
+            };
+
+            let mut mi = MONITORINFOEXW::default();
+            mi.monitorInfo.cbSize = std::mem::size_of::<MONITORINFOEXW>() as u32;
+            let got_mi =
+                GetMonitorInfoW(mon, &mut mi.monitorInfo as *mut MONITORINFO).as_bool();
+
+            let mut width_px = if got_mi {
+                (mi.monitorInfo.rcMonitor.right - mi.monitorInfo.rcMonitor.left).max(640)
+            } else {
+                1920
+            };
+            let mut height_px = if got_mi {
+                (mi.monitorInfo.rcMonitor.bottom - mi.monitorInfo.rcMonitor.top).max(480)
+            } else {
+                1080
+            };
+
+            let mut dpi_x: u32 = 0;
+            let mut dpi_y: u32 = 0;
+            let dpi = if GetDpiForMonitor(mon, MDT_EFFECTIVE_DPI, &mut dpi_x, &mut dpi_y).is_ok()
+                && dpi_x >= 96
+            {
+                dpi_x as f32
+            } else {
+                GetDpiForWindow(hwnd).max(96) as f32
+            };
+
+            let mut hz: u32 = 0;
+            if got_mi {
+                let mut dm = DEVMODEW {
+                    dmSize: std::mem::size_of::<DEVMODEW>() as u16,
+                    ..Default::default()
+                };
+                if EnumDisplaySettingsW(
+                    PCWSTR(mi.szDevice.as_ptr()),
+                    ENUM_CURRENT_SETTINGS,
+                    &mut dm,
+                )
+                .as_bool()
+                {
+                    if dm.dmPelsWidth >= 640 {
+                        width_px = dm.dmPelsWidth as i32;
+                    }
+                    if dm.dmPelsHeight >= 480 {
+                        height_px = dm.dmPelsHeight as i32;
+                    }
+                    if (30..=1000).contains(&dm.dmDisplayFrequency) {
+                        hz = dm.dmDisplayFrequency;
+                    }
+                }
+            }
+
+            // Cross-check DWM compositor timing rate (accurate on fractional & variable refresh monitors)
+            let mut timing = DWM_TIMING_INFO {
+                cbSize: std::mem::size_of::<DWM_TIMING_INFO>() as u32,
+                ..Default::default()
+            };
+            if DwmGetCompositionTimingInfo(HWND::default(), &mut timing).is_ok()
+                && timing.rateRefresh.uiDenominator > 0
+            {
+                let dwm_hz = (timing.rateRefresh.uiNumerator as f64
+                    / timing.rateRefresh.uiDenominator as f64)
+                    .round() as u32;
+                if (30..=1000).contains(&dwm_hz) && (hz == 0 || dwm_hz > hz) {
+                    hz = dwm_hz;
+                }
+            }
+
+            Self {
+                width_px,
+                height_px,
+                dpi,
+                refresh_hz: hz.clamp(60, 1000),
+            }
+        }
+    }
+
+    fn width_dip(self) -> f32 {
+        let scale = (self.dpi / 96.0).max(1.0);
+        self.width_px as f32 / scale
+    }
+
+    /// Adaptive timer cadence for smooth waves/EQ: scales cleanly up to 120Hz when expanded,
+    /// while keeping collapsed idle EQ whisper-light at ~30Hz (and morphs always run at full monitor Hz via DwmFlush!).
+    fn eq_timer_ms(self, expanded: bool) -> u32 {
+        if expanded {
+            let target_hz = (self.refresh_hz as f32).clamp(60.0, 120.0);
+            (1000.0 / target_hz).round().clamp(8.0, 17.0) as u32
+        } else {
+            33
+        }
+    }
+}
+
+type InstalledAppsBatch = (Vec<InstalledApp>, Vec<(String, IconBuffer)>);
+
 struct App {
     hwnd: HWND,
     dpi: f32,
+    display: DisplayProfile,
     cfg: OnyxConfig,
     pal: ThemePalette,
     gpu: GpuCompositor,
@@ -204,10 +336,22 @@ struct App {
     quick_app_pick_rx: mpsc::Receiver<(usize, String, String, Option<IconBuffer>)>,
     quick_app_pick_tx: mpsc::Sender<(usize, String, String, Option<IconBuffer>)>,
     quick_app_pick_busy: Arc<AtomicBool>,
+    installed_apps: Vec<InstalledApp>,
+    installed_apps_loaded: bool,
+    installed_apps_loading: bool,
+    installed_apps_rx: mpsc::Receiver<InstalledAppsBatch>,
+    installed_apps_tx: mpsc::Sender<InstalledAppsBatch>,
+    app_picker_slot: Option<usize>,
+    app_picker_scroll: usize,
+    app_picker_search_active: bool,
+    app_picker_search_query: String,
 
     vault: VaultEngine,
     clips_scroll: usize,
     notes_scroll: usize,
+    note_input_active: bool,
+    note_input_text: String,
+    caret_tick_at: Instant,
 
     gaming_paused_flag: Arc<AtomicBool>,
     in_gaming_zero_mode: bool,
@@ -217,6 +361,7 @@ struct App {
     h_spring: Spring,
     exp_spring: Spring,
     wing_w_spring: Spring,
+    pill_hover_spring: Spring,
     size_morphing: bool,
     size_grace_until: Option<Instant>,
     tab_ind_x: Spring,
@@ -238,10 +383,14 @@ struct App {
     hovered: bool,
     hover_pos: Option<(f32, f32)>,
     last_hovered_action: Option<UiAction>,
+    pressed_action: Option<UiAction>,
     hover_since: Option<Instant>,
     leave_since: Option<Instant>,
+    vol_scroll_cooldown_until: Option<Instant>,
     hover_timer_active: bool,
     fast_timer_active: bool,
+    fast_timer_ms: u32,
+    last_eq_tick: Instant,
     last_rgn: (bool, i32, i32, i32, i32, i32, i32, i32, i32),
     boot_at: Instant,
     did_boot_trim: bool,
@@ -249,19 +398,38 @@ struct App {
     did_idle_trim: bool,
     vol_osd_until: Option<Instant>,
     dragging_vol: Option<Rect>,
+    dragging_bright: Option<Rect>,
     dragging_vol_dial: Option<(f32, f32, f32)>,
     dragging_app_vol: Option<(String, Rect)>,
     dragging_seek: Option<Rect>,
     dragging_focus_wheel: Option<Rect>,
     tab_drag: Option<TabDragState>,
     pending_shelf_drag: Option<(usize, (f32, f32))>,
+    controls: ControlsEngine,
+    controls_cache: ControlsSnapshot,
+    lyrics: LyricsEngine,
+    lyrics_cache: LyricsSnapshot,
+    wave_phase: f32,
     last_session_poll: Instant,
     last_wing_wheel_at: Instant,
     last_sys_data_version: u64,
     eq_phase: f32,
     oled_shift_x: f32,
     last_oled_shift: Instant,
-    toast: Option<(String, Instant)>,
+    toast: Option<(String, ToastKind, Instant)>,
+    toast_spring: Spring,
+
+    // 1-click GitHub Releases direct self-updater
+    update_state: UpdateState,
+    update_tx: mpsc::Sender<UpdateEvent>,
+    update_rx: mpsc::Receiver<UpdateEvent>,
+
+    // One-time local 60-second GitHub Star prompt (strictly local, zero telemetry)
+    usage_active_secs: f32,
+    last_usage_tick: Instant,
+    star_prompt_active: bool,
+    star_prompt_until: Option<Instant>,
+    star_prompt_spring: Spring,
 
     hits: Vec<HitTarget>,
     notch_rect: Rect,
@@ -270,11 +438,13 @@ struct App {
     last_clock_tick: i64,
     dirty: bool,
     tray_added: bool,
+    tray_hicon: Option<HICON>,
 }
 
 impl App {
     fn new(hwnd: HWND) -> Option<Self> {
-        let dpi = unsafe { GetDpiForWindow(hwnd) }.max(96) as f32;
+        let display = DisplayProfile::detect(hwnd);
+        let dpi = display.dpi;
         let cfg = OnyxConfig::load();
         let pal = ThemePalette::from_config(&cfg);
         let gpu = GpuCompositor::new(hwnd, CANVAS_W_DIP, CANVAS_H_DIP, dpi).ok()?;
@@ -325,11 +495,13 @@ impl App {
 
         let mut audio = AudioEngine::new();
         for (k, buf) in load_dock_app_icons(&cfg.quick_apps) {
-            audio.register_icon(k, buf);
+            audio.set_icon(k, buf);
         }
         let (quick_app_pick_tx, quick_app_pick_rx) =
             mpsc::channel::<(usize, String, String, Option<IconBuffer>)>();
         let quick_app_pick_busy = Arc::new(AtomicBool::new(false));
+        let (installed_apps_tx, installed_apps_rx) =
+            mpsc::channel::<(Vec<InstalledApp>, Vec<(String, IconBuffer)>)>();
         for it in shelf.snapshot_items() {
             if let Some(buf) = crate::icons::extract_shell_file_icon(&it.path) {
                 audio.register_icon(format!("shelf:{}", it.path), buf);
@@ -338,6 +510,10 @@ impl App {
         let focus = FocusEngine::new();
         let initial_focus_frac = focus.wheel_fraction();
         let vault = VaultEngine::new();
+        let controls = ControlsEngine::new();
+        let controls_cache = controls.snapshot();
+        let lyrics = LyricsEngine::new();
+        let lyrics_cache = LyricsSnapshot::default();
 
         let first_tab = cfg
             .enabled_feature_tabs()
@@ -346,10 +522,12 @@ impl App {
             .unwrap_or(TabId::Media);
 
         let sport_picker_open = !cfg.sport_configured;
+        let (update_tx, update_rx) = mpsc::channel();
 
         let app = Self {
             hwnd,
             dpi,
+            display,
             cfg,
             pal,
             gpu,
@@ -378,15 +556,28 @@ impl App {
             quick_app_pick_rx,
             quick_app_pick_tx,
             quick_app_pick_busy,
+            installed_apps: Vec::new(),
+            installed_apps_loaded: false,
+            installed_apps_loading: false,
+            installed_apps_rx,
+            installed_apps_tx,
+            app_picker_slot: None,
+            app_picker_scroll: 0,
+            app_picker_search_active: false,
+            app_picker_search_query: String::new(),
             vault,
             clips_scroll: 0,
             notes_scroll: 0,
+            note_input_active: false,
+            note_input_text: String::new(),
+            caret_tick_at: Instant::now(),
             gaming_paused_flag,
             in_gaming_zero_mode: false,
             w_spring: Spring::new(112.0),
             h_spring: Spring::new(28.0),
             exp_spring: Spring::new(0.0),
-            wing_w_spring: Spring::new(68.0),
+            wing_w_spring: Spring::new(72.0),
+            pill_hover_spring: Spring::new(0.0),
             size_morphing: false,
             size_grace_until: None,
             tab_ind_x: Spring::new(0.0),
@@ -408,10 +599,14 @@ impl App {
             hovered: false,
             hover_pos: None,
             last_hovered_action: None,
+            pressed_action: None,
             hover_since: None,
             leave_since: None,
+            vol_scroll_cooldown_until: None,
             hover_timer_active: false,
             fast_timer_active: false,
+            fast_timer_ms: 0,
+            last_eq_tick: Instant::now(),
             last_rgn: (false, 0, 0, 0, 0, 0, 0, 0, 0),
             boot_at: Instant::now(),
             did_boot_trim: false,
@@ -419,12 +614,18 @@ impl App {
             did_idle_trim: false,
             vol_osd_until: None,
             dragging_vol: None,
+            dragging_bright: None,
             dragging_vol_dial: None,
             dragging_app_vol: None,
             dragging_seek: None,
             dragging_focus_wheel: None,
             tab_drag: None,
             pending_shelf_drag: None,
+            controls,
+            controls_cache,
+            lyrics,
+            lyrics_cache,
+            wave_phase: 0.0,
             last_session_poll: Instant::now(),
             last_wing_wheel_at: Instant::now() - Duration::from_secs(1),
             last_sys_data_version: 0,
@@ -432,6 +633,15 @@ impl App {
             oled_shift_x: 0.0,
             last_oled_shift: Instant::now(),
             toast: None,
+            toast_spring: Spring::new(0.0),
+            update_state: UpdateState::Idle,
+            update_tx,
+            update_rx,
+            usage_active_secs: 0.0,
+            last_usage_tick: Instant::now(),
+            star_prompt_active: false,
+            star_prompt_until: None,
+            star_prompt_spring: Spring::new(0.0),
             hits: Vec::with_capacity(96),
             notch_rect: Rect::new((CANVAS_W_DIP - 112.0) * 0.5, 6.0, 112.0, 28.0),
             split_wing_rect: None,
@@ -439,13 +649,19 @@ impl App {
             last_clock_tick: chrono::Local::now().timestamp() / 60,
             dirty: true,
             tray_added: false,
+            tray_hicon: None,
         };
         app.reposition_window();
 
         let (blur_ok, backdrop_ok, drv) = app.gpu.blur_status();
+        let scale_pct = (app.dpi / 96.0 * 100.0).round() as u32;
         let log_line = format!(
-            "Onyx started | dpi={:.0} | d3d={} + D2D1 + DirectWrite-NATURAL | glass_blur={} backdrop={} | audio_out='{}' (vbcable={}) | theme={:?} | shape={:?} | idle={:?} | sport='{}' ({})\n",
+            "RustyNotch started | display={}x{}@{}Hz | dpi={:.0} ({}%) | d3d={} + D2D1 + DirectWrite-NATURAL | glass_blur={} backdrop={} | audio_out='{}' (vbcable={}) | theme={:?} | shape={:?} | idle={:?} | sport='{}' ({})\n",
+            app.display.width_px,
+            app.display.height_px,
+            app.display.refresh_hz,
             app.dpi,
+            scale_pct,
             drv,
             blur_ok,
             backdrop_ok,
@@ -460,6 +676,27 @@ impl App {
         let _ = std::fs::write(OnyxConfig::data_dir().join("startup.log"), log_line);
 
         Some(app)
+    }
+
+    /// Re-detects monitor native resolution, per-monitor DPI, and hardware refresh rate (Hz)
+    /// when displays change, wake, scale, or swap monitors.
+    fn refresh_display_profile(&mut self, dpi_override: Option<f32>) {
+        let mut prof = DisplayProfile::detect(self.hwnd);
+        if let Some(d) = dpi_override {
+            if d >= 96.0 {
+                prof.dpi = d;
+            }
+        }
+        let dpi_changed = (self.dpi - prof.dpi).abs() > 0.5;
+        self.display = prof;
+        self.dpi = prof.dpi;
+        if dpi_changed {
+            self.gpu.update_dpi(self.dpi);
+        }
+        self.last_rgn = (false, 0, 0, 0, 0, 0, 0, 0, 0);
+        self.reposition_window();
+        self.sync_fast_timer();
+        self.dirty = true;
     }
 
     fn set_hover_timer(&mut self, enable: bool) {
@@ -492,14 +729,20 @@ impl App {
                 || self.focus_finish_wave_t().is_some()
                 || (self.expanded && self.active_tab == TabId::Media && self.media_mixer_open)
                 || self.shelf.is_drag_hovering());
-        if want == self.fast_timer_active {
+        let desired_ms = if want {
+            self.display.eq_timer_ms(self.expanded)
+        } else {
+            0
+        };
+        if want == self.fast_timer_active && desired_ms == self.fast_timer_ms {
             return;
         }
         self.fast_timer_active = want;
+        self.fast_timer_ms = desired_ms;
+        self.last_eq_tick = Instant::now();
         unsafe {
             if want {
-                // 45ms (~22Hz) silky EQ animation with 35% lower WARP CPU than 30Hz!
-                let _ = SetTimer(self.hwnd, TIMER_FAST, 45, None);
+                let _ = SetTimer(self.hwnd, TIMER_FAST, desired_ms.max(8), None);
             } else {
                 let _ = KillTimer(self.hwnd, TIMER_FAST);
             }
@@ -508,12 +751,20 @@ impl App {
 
     fn split_wing_active(&self, mode: NotchVisualMode) -> bool {
         self.cfg.corner_style.is_split_dual()
-            && !matches!(mode, NotchVisualMode::DropZone | NotchVisualMode::VolumeOsd)
+            && !matches!(
+                mode,
+                NotchVisualMode::DropZone
+                    | NotchVisualMode::VolumeOsd
+                    | NotchVisualMode::StarPrompt
+                    | NotchVisualMode::MatchReminder
+                    | NotchVisualMode::GoalFlash
+            )
             && !(mode == NotchVisualMode::Idle && self.cfg.idle_style == IdleStyle::MinimalBar)
     }
 
     /// Clips the HWND's kernel window region strictly to the exact visible pill, exact concave
     /// Bezel Notch ears (never slicing off shoulders!), and detached Split Island right wing.
+    #[allow(clippy::too_many_arguments)]
     fn sync_window_region(
         &mut self,
         nx: f32,
@@ -534,23 +785,26 @@ impl App {
 
         // Give expanded shells generous shadow/AA clearance so 1-bit GDI SetWindowRgn NEVER
         // stair-steps Direct2D's anti-aliased rounded corners or slices off the floating shadow,
-        // while keeping collapsed pills tight (+2px) so surrounding app clicks pass straight through!
+        // while keeping collapsed pills tight (+3px) so surrounding app clicks pass straight through!
         let (pad_x, pad_t, pad_b) = if self.expanded && !is_bezel {
             (5.0_f32, 3.0_f32, 7.0_f32)
         } else if !is_bezel {
-            (2.0_f32, 2.0_f32, 3.0_f32)
+            (3.0_f32, 3.0_f32, 4.0_f32)
         } else {
-            (2.0_f32, 0.0_f32, 4.0_f32)
+            (2.5_f32, 0.0_f32, 4.5_f32)
         };
 
         let l = ((nx - pad_x) * scale).floor().max(0.0) as i32;
-        let t = if is_bezel {
+        // Fitts's Law top-edge bridge when expanded: span the small floating top margin up to y=0
+        // so moving quickly toward the top tab bar never triggers accidental WM_MOUSELEAVE!
+        let t = if is_bezel || self.expanded {
             0i32
         } else {
             ((ny - pad_t) * scale).floor().max(0.0) as i32
         };
-        let r = ((nx + w + pad_x) * scale).ceil() as i32;
-        let b = ((ny + h + pad_b) * scale).ceil() as i32;
+        // +1 accounts for GDI CreateRoundRectRgn exclusive right/bottom coordinates so AA edges never clip!
+        let r = ((nx + w + pad_x) * scale).ceil() as i32 + 1;
+        let b = ((ny + h + pad_b) * scale).ceil() as i32 + 1;
         let ell = (((radius + pad_x) * 2.0 * scale).round() as i32).max(2);
         let e_px = if is_bezel {
             ((ear + 2.0) * scale).ceil() as i32
@@ -558,9 +812,10 @@ impl App {
             0
         };
 
+        // Generous ±3.5 DIP AA/shadow clearance on Split Wing so 1-bit GDI NEVER clips or blurs its rim!
         let (sat_l, sat_r) = if let Some(wr) = split_wing {
-            let sl = ((wr.x - 1.0) * scale).floor().max(0.0) as i32;
-            let sr = ((wr.x + wr.w + 1.0) * scale).ceil() as i32;
+            let sl = ((wr.x - 3.5) * scale).floor().max(0.0) as i32;
+            let sr = ((wr.x + wr.w + 3.5) * scale).ceil() as i32 + 1;
             (sl, sr)
         } else {
             (0, 0)
@@ -635,9 +890,9 @@ impl App {
             if !hrgn.is_invalid() {
                 if let Some(wr) = split_wing {
                     if sat_r > sat_l {
-                        let sat_t = ((wr.y - 1.0) * scale).floor().max(0.0) as i32;
-                        let sat_b = ((wr.y + wr.h + 1.0) * scale).ceil() as i32;
-                        let sat_ell = (((wr.h + 2.0) * scale).round() as i32).max(2);
+                        let sat_t = ((wr.y - 3.5) * scale).floor().max(0.0) as i32;
+                        let sat_b = ((wr.y + wr.h + 4.5) * scale).ceil() as i32 + 1;
+                        let sat_ell = (((wr.h + 7.0) * scale).round() as i32).max(2);
                         let sat_rgn = CreateRoundRectRgn(sat_l, sat_t, sat_r, sat_b, sat_ell, sat_ell);
                         if !sat_rgn.is_invalid() {
                             let _ = CombineRgn(hrgn, hrgn, sat_rgn, RGN_OR);
@@ -653,8 +908,52 @@ impl App {
     }
 
     fn show_toast(&mut self, msg: impl Into<String>) {
-        self.toast = Some((msg.into(), Instant::now() + Duration::from_millis(1900)));
+        let text = msg.into();
+        let kind = classify_toast(&text);
+        self.toast = Some((text, kind, Instant::now() + Duration::from_millis(2000)));
+        self.toast_spring.target = 1.0;
+        self.last_frame = Instant::now();
         self.dirty = true;
+    }
+
+    fn is_text_input_active(&self) -> bool {
+        self.sport_search_active || self.app_picker_search_active || self.note_input_active
+    }
+
+    fn focus_for_typing(&mut self) {
+        self.caret_tick_at = Instant::now();
+        unsafe {
+            let _ = SetForegroundWindow(self.hwnd);
+            let _ = SetFocus(self.hwnd);
+        }
+        self.dirty = true;
+    }
+
+    fn start_installed_apps_scan(&mut self) {
+        if self.installed_apps_loaded || self.installed_apps_loading {
+            return;
+        }
+        self.installed_apps_loading = true;
+        let tx = self.installed_apps_tx.clone();
+        std::thread::spawn(move || {
+            let res = discover_installed_apps();
+            let _ = tx.send(res);
+        });
+    }
+
+    fn launch_custom_exe_dialog(&mut self, slot_idx: usize) {
+        if self.quick_app_pick_busy.swap(true, Ordering::AcqRel) {
+            return;
+        }
+        let tx = self.quick_app_pick_tx.clone();
+        let busy = Arc::clone(&self.quick_app_pick_busy);
+        std::thread::spawn(move || {
+            if let Some((name, path)) = pick_quick_app_dialog() {
+                let ico = extract_quick_app_icon(&path);
+                let _ = tx.send((slot_idx, name, path, ico));
+            }
+            busy.store(false, Ordering::Release);
+        });
     }
 
     fn set_expanded(&mut self, next: bool) {
@@ -692,6 +991,9 @@ impl App {
             self.size_morphing = false;
             self.size_grace_until = None;
             self.sport_search_active = false;
+            self.app_picker_search_active = false;
+            self.app_picker_slot = None;
+            self.note_input_active = false;
             self.collapsed_since = Some(Instant::now());
             self.system_active_flag.store(false, Ordering::Relaxed);
         }
@@ -764,17 +1066,26 @@ impl App {
         let new_idx = tabs.iter().position(|&t| t == next).unwrap_or(tabs.len());
         self.tab_dir = if new_idx >= old_idx { 1.0 } else { -1.0 };
         self.active_tab = next;
+        self.sport_search_active = false;
+        self.app_picker_search_active = false;
+        self.note_input_active = false;
+        if next != TabId::System {
+            self.app_picker_slot = None;
+        }
         if next == TabId::System {
             self.system_active_flag.store(true, Ordering::Release);
             let _ = self.system_wake_tx.send(());
+            self.start_installed_apps_scan();
         } else {
             self.system_active_flag.store(false, Ordering::Release);
         }
         if next != TabId::Sport {
             self.sport_search_active = false;
-        } else if !self.cfg.sport_configured {
-            self.sport_picker_open = true;
-            let _ = self.sport_tx.send(SportCmd::PrefetchPresetLogos);
+        } else if !self.cfg.sport_configured || self.sport_picker_open {
+            self.sport_picker_open = !self.cfg.sport_configured || self.sport_picker_open;
+            let _ = self
+                .sport_tx
+                .send(SportCmd::PrefetchPresetLogos(self.sport_league_filter));
         }
         self.tab_trans.snap(1.0);
         self.tab_trans.target = 0.0;
@@ -790,9 +1101,9 @@ impl App {
                 ..Default::default()
             };
             if GetMonitorInfoW(mon, &mut mi).as_bool() {
-                let scale = (self.dpi / 96.0).max(1.0);
-                let win_w = (CANVAS_W_DIP * scale).round() as i32;
-                let win_h = (CANVAS_H_DIP * scale).round() as i32;
+                // Exact 1:1 physical pixel match with GpuCompositor's DXGI swapchain (zero stretch blur!)
+                let win_w = dip_to_phys_px(CANVAS_W_DIP, self.dpi) as i32;
+                let win_h = dip_to_phys_px(CANVAS_H_DIP, self.dpi) as i32;
                 let mr = mi.rcMonitor;
                 let x = mr.left + ((mr.right - mr.left) - win_w) / 2;
                 let y = mr.top;
@@ -801,23 +1112,61 @@ impl App {
         }
     }
 
-    #[allow(dead_code)]
-    fn add_tray_icon(&mut self) {
+    /// Builds a pixel-perfect 32×32 Option 2 ("Chiseled Notch Horizon") HICON from embedded BGRA bytes.
+    fn create_rustynotch_icon() -> Option<HICON> {
+        const SZ: i32 = 32;
+        const ICON_BGRA: &[u8] = include_bytes!("../assets/tray-icon-32.bgra");
+        if ICON_BGRA.len() != (SZ * SZ * 4) as usize {
+            return None;
+        }
         unsafe {
+            let color_bmp = CreateBitmap(SZ, SZ, 1, 32, Some(ICON_BGRA.as_ptr() as *const _));
+            if color_bmp.is_invalid() {
+                return None;
+            }
+            let mask_bytes = vec![0u8; ((SZ * SZ) / 8) as usize];
+            let mask_bmp = CreateBitmap(SZ, SZ, 1, 1, Some(mask_bytes.as_ptr() as *const _));
+            if mask_bmp.is_invalid() {
+                let _ = DeleteObject(color_bmp);
+                return None;
+            }
+            let ii = ICONINFO {
+                fIcon: true.into(),
+                xHotspot: 0,
+                yHotspot: 0,
+                hbmMask: mask_bmp,
+                hbmColor: color_bmp,
+            };
+            let hicon = CreateIconIndirect(&ii).ok();
+            let _ = DeleteObject(color_bmp);
+            let _ = DeleteObject(mask_bmp);
+            hicon
+        }
+    }
+
+    fn add_tray_icon(&mut self) {
+        if self.tray_added {
+            return;
+        }
+        let custom_icon = Self::create_rustynotch_icon();
+        unsafe {
+            let hicon = custom_icon
+                .unwrap_or_else(|| LoadIconW(None, IDI_APPLICATION).unwrap_or_default());
             let mut nid = NOTIFYICONDATAW {
                 cbSize: std::mem::size_of::<NOTIFYICONDATAW>() as u32,
                 hWnd: self.hwnd,
                 uID: 1,
                 uFlags: NIF_ICON | NIF_MESSAGE | NIF_TIP,
                 uCallbackMessage: WM_TRAYICON,
-                hIcon: LoadIconW(None, IDI_APPLICATION).unwrap_or_default(),
+                hIcon: hicon,
                 ..Default::default()
             };
-            let tip = "Onyx V4 — Pure Rust Dynamic Notch (Ctrl+Alt+O)";
+            let tip = "RustyNotch — Dynamic Notch (Ctrl+Alt+O)";
             for (i, ch) in tip.encode_utf16().take(127).enumerate() {
                 nid.szTip[i] = ch;
             }
             self.tray_added = Shell_NotifyIconW(NIM_ADD, &nid).as_bool();
+            self.tray_hicon = custom_icon;
         }
     }
 
@@ -833,6 +1182,11 @@ impl App {
                 let _ = Shell_NotifyIconW(NIM_DELETE, &nid);
             }
             self.tray_added = false;
+        }
+        if let Some(hi) = self.tray_hicon.take() {
+            unsafe {
+                let _ = DestroyIcon(hi);
+            }
         }
     }
 
@@ -885,7 +1239,7 @@ impl App {
         if self.expanded || self.pinned {
             return NotchVisualMode::Expanded;
         }
-        if self.cfg.volume_osd && self.vol_osd_until.map_or(false, |u| Instant::now() < u) {
+        if self.cfg.volume_osd && self.vol_osd_until.is_some_and(|u| Instant::now() < u) {
             return NotchVisualMode::VolumeOsd;
         }
         if self.has_goal_flash() {
@@ -898,9 +1252,12 @@ impl App {
             && self
                 .sport_cache
                 .reminder_until
-                .map_or(false, |u| Instant::now() < u)
+                .is_some_and(|u| Instant::now() < u)
         {
             return NotchVisualMode::MatchReminder;
+        }
+        if self.star_prompt_active {
+            return NotchVisualMode::StarPrompt;
         }
         // Active or paused Focus/Break session takes collapsed countdown slot
         if self.focus.pill_view().is_some() {
@@ -979,7 +1336,8 @@ impl App {
             NotchVisualMode::DropZone => (376.0, 94.0, 0.0),
             NotchVisualMode::Expanded => {
                 let (ew, eh) = self.cfg.scale.expanded_size();
-                (ew, eh, 1.0)
+                let max_ew = (self.display.width_dip() - 24.0).clamp(360.0, CANVAS_W_DIP - 16.0);
+                (ew.min(max_ew), eh, 1.0)
             }
             NotchVisualMode::VolumeOsd => {
                 let base_w = if self.cfg.scale == NotchScale::Wide { 296.0 } else { 248.0 * f };
@@ -987,6 +1345,7 @@ impl App {
             }
             NotchVisualMode::GoalFlash => (348.0 * f, 34.0 + bezel_h_add, 0.0),
             NotchVisualMode::MatchReminder => (368.0 * f, 34.0 + bezel_h_add, 0.0),
+            NotchVisualMode::StarPrompt => (344.0 * f, (36.0 + bezel_h_add).max(34.0), 0.0),
             NotchVisualMode::LiveMatchCompact => {
                 let live_len = self
                     .sport_cache
@@ -1049,18 +1408,7 @@ impl App {
                             (base + mic_inline_extra, pill_h, 0.0)
                         }
                         _ => {
-                            if self.shelf.count() > 0
-                                && self.cfg.tab_shelf
-                                && self.cfg.idle_style == IdleStyle::Smart
-                            {
-                                let base = if self.cfg.scale == NotchScale::Compact { 138.0 } else { 174.0 };
-                                (base * f.min(1.08) + mic_inline_extra, pill_h, 0.0)
-                            } else if self.cfg.scale == NotchScale::Wide
-                                && self.cfg.idle_style == IdleStyle::Smart
-                            {
-                                let base = if self.cfg.show_clock_seconds { 226.0 } else { 200.0 };
-                                (base + mic_inline_extra + caffeine_inline_extra, pill_h, 0.0)
-                            } else if self.cfg.show_clock_seconds {
+                            if self.cfg.show_clock_seconds {
                                 (138.0 * f + mic_inline_extra + caffeine_inline_extra, pill_h, 0.0)
                             } else {
                                 (116.0 * f + mic_inline_extra + caffeine_inline_extra, pill_h, 0.0)
@@ -1084,6 +1432,66 @@ impl App {
             )
         } else {
             self.wing_w_spring.target
+        };
+
+        let over_main_collapsed = !self.expanded
+            && self.hovered
+            && self.hover_pos.is_some_and(|(hx, hy)| self.notch_rect.contains(hx, hy))
+            && !self
+                .split_wing_rect
+                .zip(self.hover_pos)
+                .is_some_and(|(wr, (hx, hy))| wr.contains(hx, hy));
+        let hover_swell_target = if over_main_collapsed && mode != NotchVisualMode::DropZone {
+            1.0
+        } else {
+            0.0
+        };
+        if (self.pill_hover_spring.target - hover_swell_target).abs() > 0.01 {
+            self.pill_hover_spring.target = hover_swell_target;
+            self.last_frame = Instant::now();
+            self.dirty = true;
+        }
+        // Universal Dynamic-Island toast spring target & collapsed pill takeover morph!
+        let toast_holding = self
+            .toast
+            .as_ref()
+            .is_some_and(|(_, _, u)| Instant::now() < *u);
+        let desired_toast_t = if toast_holding { 1.0 } else { 0.0 };
+        if (self.toast_spring.target - desired_toast_t).abs() > 0.01 {
+            self.toast_spring.target = desired_toast_t;
+            self.last_frame = Instant::now();
+            self.dirty = true;
+        }
+        // While collapsed and toast is holding or still fading out above 0.35, morph pill cleanly to fit message!
+        let toast_pill_takeover = !self.expanded
+            && mode != NotchVisualMode::DropZone
+            && self.toast.is_some()
+            && (toast_holding || self.toast_spring.val > 0.35);
+        let (tw, th) = if toast_pill_takeover {
+            let msg_len = self
+                .toast
+                .as_ref()
+                .map(|(s, _, _)| s.chars().count())
+                .unwrap_or(16);
+            let toast_w = (msg_len as f32 * 6.9 + 64.0).clamp(172.0, 386.0);
+            let toast_h = (32.0 + scale_h_off + bezel_h_add).max(30.0);
+            (toast_w, toast_h)
+        } else {
+            (tw, th)
+        };
+
+        // Subtle Apple-style +5px magnetic anticipation swell while hovering collapsed pill!
+        let tw = if !self.expanded
+            && !toast_pill_takeover
+            && !matches!(
+                mode,
+                NotchVisualMode::DropZone | NotchVisualMode::VolumeOsd | NotchVisualMode::StarPrompt
+            )
+            && !(mode == NotchVisualMode::Idle && self.cfg.idle_style == IdleStyle::MinimalBar)
+        {
+            tw + 5.0 * self.pill_hover_spring.val.clamp(0.0, 1.0)
+        } else {
+            tw
         };
 
         if (self.w_spring.target - tw).abs() > 0.1
@@ -1145,6 +1553,9 @@ impl App {
         self.w_spring.is_active(0.08, 0.35)
             || self.h_spring.is_active(0.08, 0.35)
             || self.exp_spring.is_active(0.003, 0.015)
+            || self.pill_hover_spring.is_active(0.008, 0.04)
+            || self.toast_spring.is_active(0.004, 0.02)
+            || self.star_prompt_spring.is_active(0.004, 0.02)
             || (!self.expanded && self.wing_w_spring.is_active(0.12, 0.45))
             || (self.expanded
                 && (self.tab_ind_x.is_active(0.12, 0.5)
@@ -1165,7 +1576,7 @@ impl App {
             || self.dragging_app_vol.is_some()
             || self.dragging_seek.is_some()
             || self.dragging_focus_wheel.is_some()
-            || self.tab_drag.map_or(false, |td| td.reordering)
+            || self.tab_drag.is_some_and(|td| td.reordering)
     }
 
     fn needs_fast_eq(&self) -> bool {
@@ -1190,6 +1601,9 @@ impl App {
         self.expanded = false;
         self.hovered = false;
         self.sport_search_active = false;
+        self.app_picker_search_active = false;
+        self.app_picker_slot = None;
+        self.note_input_active = false;
         self.tab_drag = None;
         self.dragging_vol = None;
         self.dragging_app_vol = None;
@@ -1303,14 +1717,136 @@ impl App {
                 self.dirty = true;
             }
         }
-        if let Some((_, u)) = &self.toast {
-            if Instant::now() >= *u {
-                self.toast = None;
+        if let Some((_, _, u)) = &self.toast {
+            if Instant::now() >= *u && self.toast_spring.target > 0.5 {
+                self.toast_spring.target = 0.0;
+                self.last_frame = Instant::now();
                 self.dirty = true;
             }
         }
 
-        // 2b. Receive completed background Quick-App File Picker results (0ms UI stall!)
+        // 1-click GitHub Releases direct self-updater worker events
+        while let Ok(ev) = self.update_rx.try_recv() {
+            match ev {
+                UpdateEvent::UpToDate { version } => {
+                    self.update_state = UpdateState::UpToDate {
+                        version: version.clone(),
+                    };
+                    self.show_toast(format!("Up to date ({version})"));
+                }
+                UpdateEvent::Downloading { version, pct } => {
+                    let first_tick = !matches!(self.update_state, UpdateState::Downloading { .. });
+                    self.update_state = UpdateState::Downloading {
+                        version: version.clone(),
+                        pct,
+                    };
+                    if first_tick {
+                        self.show_toast(format!("Downloading {version}..."));
+                    }
+                    self.dirty = true;
+                }
+                UpdateEvent::Installing { version } => {
+                    self.update_state = UpdateState::Installing {
+                        version: version.clone(),
+                    };
+                    self.show_toast(format!("Installing {version}..."));
+                }
+                UpdateEvent::ReadyToRestart => unsafe {
+                    let _ = DestroyWindow(self.hwnd);
+                    return;
+                },
+                UpdateEvent::ManualAvailable { version, html_url } => {
+                    self.update_state = UpdateState::ManualAvailable {
+                        version: version.clone(),
+                        html_url: html_url.clone(),
+                    };
+                    open_url_in_browser(&html_url);
+                    self.show_toast(format!("Update {version} opened on GitHub"));
+                }
+                UpdateEvent::Failed(err) => {
+                    self.update_state = UpdateState::Failed(err.clone());
+                    self.show_toast(format!("Update failed: {err}"));
+                }
+            }
+        }
+
+        // Non-annoying, strictly local GitHub Star reminder:
+        // First appears after 60s of calm active use, then repeats at a randomized 4–5h interval
+        // (persisted across restarts & reboots), and stops permanently once the user stars.
+        let usage_dt = self.last_usage_tick.elapsed().as_secs_f32().min(2.0);
+        self.last_usage_tick = Instant::now();
+        if !self.in_gaming_zero_mode && !self.star_prompt_active {
+            self.usage_active_secs = (self.usage_active_secs + usage_dt).min(3600.0);
+        }
+        let now_unix = current_unix_secs();
+        if !self.star_prompt_active
+            && is_star_prompt_due(
+                self.cfg.star_prompt_starred,
+                self.cfg.star_prompt_next_at_unix,
+                now_unix,
+                self.usage_active_secs,
+            )
+            && !self.in_gaming_zero_mode
+            && !self.expanded
+            && !self.pinned
+            && !self.shelf.is_drag_hovering()
+            && !self.is_text_input_active()
+            && self.toast.is_none()
+            && self.vol_osd_until.is_none()
+            && !self.has_goal_flash()
+        {
+            self.star_prompt_active = true;
+            self.star_prompt_until = Some(Instant::now() + Duration::from_secs(16));
+            self.star_prompt_spring.snap(0.0);
+            self.star_prompt_spring.target = 1.0;
+            self.usage_active_secs = 0.0;
+            let nanos = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.subsec_nanos() as u64)
+                .unwrap_or(0);
+            let seed = now_unix ^ (nanos << 17) ^ (std::process::id() as u64);
+            self.cfg.star_prompt_next_at_unix = next_star_prompt_unix(now_unix, seed);
+            self.cfg.save();
+            self.last_frame = Instant::now();
+            self.dirty = true;
+        }
+        if self.star_prompt_active {
+            let hovered_prompt = self.hovered
+                && !self.expanded
+                && self
+                    .hover_pos
+                    .is_some_and(|(hx, hy)| self.notch_rect.contains(hx, hy));
+            if hovered_prompt {
+                // Keep calm while user aims for "Star on GitHub" or dismiss
+                let min_until = Instant::now() + Duration::from_secs(3);
+                if self.star_prompt_until.is_none_or(|u| u < min_until) {
+                    self.star_prompt_until = Some(min_until);
+                }
+            } else if let Some(u) = self.star_prompt_until {
+                if Instant::now() >= u && self.star_prompt_spring.target > 0.5 {
+                    self.star_prompt_spring.target = 0.0;
+                    self.last_frame = Instant::now();
+                    self.dirty = true;
+                }
+            }
+        }
+        if self.expanded && self.is_text_input_active() {
+            // Smooth caret blink cadence (~560ms) driven by TIMER_SLOW
+            self.dirty = true;
+        }
+
+        // 2b. Receive completed background Installed Apps discovery results
+        while let Ok((apps, icons)) = self.installed_apps_rx.try_recv() {
+            for (k, buf) in icons {
+                self.audio.register_icon(k, buf);
+            }
+            self.installed_apps = apps;
+            self.installed_apps_loaded = true;
+            self.installed_apps_loading = false;
+            self.dirty = true;
+        }
+
+        // 2c. Receive completed background Quick-App File Picker results (0ms UI stall!)
         while let Ok((slot_idx, name, path, icon_opt)) = self.quick_app_pick_rx.try_recv() {
             self.cfg.normalize_quick_apps();
             if let Some(slot) = self.cfg.quick_apps.get_mut(slot_idx) {
@@ -1318,8 +1854,10 @@ impl App {
                 slot.path = path;
                 self.cfg.save();
                 if let Some(buf) = icon_opt {
-                    self.audio.register_icon(dock_slot_icon_key(slot_idx), buf);
+                    self.audio.set_icon(dock_slot_icon_key(slot_idx), buf);
                 }
+                self.app_picker_slot = None;
+                self.app_picker_search_active = false;
                 self.show_toast(format!("Pinned {} · Right-click to edit", name));
                 self.dirty = true;
             }
@@ -1376,7 +1914,7 @@ impl App {
                 }
             }
         }
-        // Tick visible timeline smoothly every poll while playing
+        // Tick visible timeline & synced lyrics smoothly every poll while playing
         if self.expanded
             && self.active_tab == TabId::Media
             && self.media_cache.has_session
@@ -1384,6 +1922,37 @@ impl App {
             && !self.media_cache.is_live_stream
         {
             self.dirty = true;
+        }
+        self.lyrics.update_track(
+            self.cfg.show_lyrics,
+            self.media_cache.has_session,
+            &self.media_cache.title,
+            &self.media_cache.artist,
+            self.media_cache.duration_secs,
+        );
+        let next_lyr = self.lyrics.snapshot();
+        if next_lyr.track_key != self.lyrics_cache.track_key
+            || next_lyr.lines.len() != self.lyrics_cache.lines.len()
+        {
+            self.lyrics_cache = next_lyr;
+            if self.expanded && self.active_tab == TabId::Media {
+                self.dirty = true;
+            }
+        }
+
+        // 4b. Poll Quick Controls (Brightness, Wi-Fi, Bluetooth, Night Light) when Controls tab is visible
+        if self.expanded && self.active_tab == TabId::Controls && self.dragging_bright.is_none() {
+            self.controls.poll_if_due(false);
+            let next_ctrl = self.controls.snapshot();
+            if next_ctrl.brightness_pct != self.controls_cache.brightness_pct
+                || next_ctrl.wifi_on != self.controls_cache.wifi_on
+                || next_ctrl.wifi_ssid != self.controls_cache.wifi_ssid
+                || next_ctrl.bluetooth_on != self.controls_cache.bluetooth_on
+                || next_ctrl.night_light_on != self.controls_cache.night_light_on
+            {
+                self.controls_cache = next_ctrl;
+                self.dirty = true;
+            }
         }
 
         // 5. Sync Sport snapshot (monotonic data_version + logos_version catches EVERY change immediately!)
@@ -1473,8 +2042,8 @@ impl App {
             self.did_boot_trim = true;
             trim_working_set();
         }
-        if !self.expanded && !self.did_idle_trim {
-            if self
+        if !self.expanded && !self.did_idle_trim
+            && self
                 .collapsed_since
                 .map(|t| t.elapsed() >= Duration::from_secs(30))
                 .unwrap_or(false)
@@ -1482,14 +2051,13 @@ impl App {
                 self.did_idle_trim = true;
                 trim_working_set();
             }
-        }
 
         self.sync_fast_timer();
         if self.expanded
             && !self.pinned
             && !self.size_morphing
-            && !self.size_grace_until.map_or(false, |t| Instant::now() < t)
-            && !self.sport_search_active
+            && !self.size_grace_until.is_some_and(|t| Instant::now() < t)
+            && !self.is_text_input_active()
             && self.dragging_vol.is_none()
             && self.dragging_vol_dial.is_none()
             && self.dragging_app_vol.is_none()
@@ -1505,10 +2073,10 @@ impl App {
                     let scale = (self.dpi / 96.0).max(1.0);
                     let px = pt.x as f32 / scale;
                     let py = pt.y as f32 / scale;
-                    let pad = 12.0;
+                    let pad = 16.0;
                     let inside = px >= self.notch_rect.x - pad
                         && px <= self.notch_rect.x + self.notch_rect.w + pad
-                        && py >= 0.0
+                        && py >= -4.0
                         && py <= self.notch_rect.y + self.notch_rect.h + pad;
                     if !inside {
                         self.hovered = false;
@@ -1541,26 +2109,40 @@ impl App {
             }
         }
         if let Some(hs) = self.hover_since {
-            // 110ms intent dwell prevents accidental top-edge grazes & lets users click collapsed controls cleanly!
-            if hs.elapsed() >= Duration::from_millis(110) {
+            if self.vol_scroll_cooldown_until.is_some_and(|u| Instant::now() < u)
+                || self.current_mode() == NotchVisualMode::StarPrompt
+            {
                 self.hover_since = None;
-                let over_wing = self
-                    .split_wing_rect
-                    .zip(self.hover_pos)
-                    .map_or(false, |(wr, (hx, hy))| wr.contains(hx, hy));
-                if self.hovered && !self.expanded && !over_wing {
-                    self.set_expanded(true);
+            } else {
+                // Direct-click collapsed controls (Mic Mute orb, Awake mug, album-art Play/Pause) get
+                // a calm 360ms dwell so you can click them cleanly without the notch opening mid-click;
+                // neutral pill body opens in a crisp 145ms (with immediate +5px magnetic hover swell!).
+                let over_direct_ctl = matches!(
+                    self.last_hovered_action,
+                    Some(UiAction::QuickMicMute | UiAction::QuickCaffeine | UiAction::MediaPlayPause)
+                );
+                let dwell_ms = if over_direct_ctl { 360 } else { 145 };
+                if hs.elapsed() >= Duration::from_millis(dwell_ms) {
+                    self.hover_since = None;
+                    let over_wing = self
+                        .split_wing_rect
+                        .zip(self.hover_pos)
+                        .is_some_and(|(wr, (hx, hy))| wr.contains(hx, hy));
+                    if self.hovered && !self.expanded && !over_wing {
+                        self.set_expanded(true);
+                    }
                 }
             }
         }
         if let Some(ls) = self.leave_since {
-            if ls.elapsed() >= Duration::from_millis(190) {
+            if ls.elapsed() >= Duration::from_millis(260) {
                 self.leave_since = None;
                 if !self.hovered
                     && self.expanded
                     && !self.pinned
-                    && !self.sport_search_active
+                    && !self.is_text_input_active()
                     && self.dragging_vol.is_none()
+                    && self.dragging_bright.is_none()
                     && self.dragging_vol_dial.is_none()
                     && self.dragging_app_vol.is_none()
                     && self.dragging_seek.is_none()
@@ -1571,7 +2153,7 @@ impl App {
                 }
             }
         }
-        let waiting_tab_hold = self.tab_drag.map_or(false, |td| !td.reordering);
+        let waiting_tab_hold = self.tab_drag.is_some_and(|td| !td.reordering);
         if self.hover_since.is_none() && self.leave_since.is_none() && !waiting_tab_hold {
             self.set_hover_timer(false);
         }
@@ -1582,9 +2164,14 @@ impl App {
             return;
         }
         if self.needs_fast_eq() {
-            self.eq_phase += dt.clamp(0.001, 0.06) * 5.8;
+            let step = dt.clamp(0.001, 0.06);
+            self.eq_phase += step * 5.8;
             if self.eq_phase > 1000.0 {
                 self.eq_phase -= 1000.0;
+            }
+            self.wave_phase += step * 3.4;
+            if self.wave_phase > std::f32::consts::TAU * 100.0 {
+                self.wave_phase -= std::f32::consts::TAU * 100.0;
             }
             let app_peak = f32::from_bits(self.media_peak.load(Ordering::Acquire));
             self.audio.sample_live_meter(
@@ -1634,6 +2221,25 @@ impl App {
         moved |= self.h_spring.step_tuned(dt, w_omega, w_zeta, 0.08, 0.35);
         moved |= self.exp_spring.step_tuned(dt, 34.0, 1.0, 0.003, 0.015);
         moved |= self.wing_w_spring.step_tuned(dt, 30.0, 0.92, 0.12, 0.45);
+        moved |= self.pill_hover_spring.step_tuned(dt, 44.0, 1.0, 0.008, 0.04);
+        moved |= self.toast_spring.step_tuned(dt, 28.0, 0.96, 0.004, 0.02);
+        if let Some((_, _, u)) = &self.toast {
+            if Instant::now() >= *u && self.toast_spring.val < 0.015 && self.toast_spring.target <= 0.01 {
+                self.toast = None;
+                self.toast_spring.snap(0.0);
+                self.dirty = true;
+            }
+        }
+        moved |= self.star_prompt_spring.step_tuned(dt, 26.0, 0.96, 0.004, 0.02);
+        if self.star_prompt_active
+            && self.star_prompt_spring.target <= 0.01
+            && self.star_prompt_spring.val < 0.015
+        {
+            self.star_prompt_active = false;
+            self.star_prompt_until = None;
+            self.star_prompt_spring.snap(0.0);
+            self.dirty = true;
+        }
         moved |= self.tab_ind_x.step_tuned(dt, 36.0, 0.92, 0.12, 0.5);
         moved |= self.tab_ind_w.step_tuned(dt, 36.0, 0.92, 0.12, 0.5);
         moved |= self.tab_trans.step_tuned(dt, 38.0, 1.0, 0.004, 0.02);
@@ -1679,15 +2285,15 @@ impl App {
             || (self.expanded && self.tab_trans.is_active(0.004, 0.02));
         let mode = self.current_mode();
         let wing_active = self.split_wing_active(mode);
-        // Unified split_vis (0..1) eliminates the old 0.12 / 0.15 / 0.408 snap & clip bugs!
+        // Silky Split Island absorb transition: wing glides gently inward into the expanding island!
         let split_vis = if wing_active {
-            (1.0 - exp * 2.5).clamp(0.0, 1.0)
+            (1.0 - exp * 2.2).clamp(0.0, 1.0)
         } else {
             0.0
         };
         let wing_w = self.wing_w_spring.val.clamp(28.0, 130.0);
-        let wing_gap = 6.0 * split_vis;
-        let pair_w = w + (wing_gap + wing_w) * split_vis;
+        let wing_gap = 6.0 * split_vis - (1.0 - split_vis) * 10.0;
+        let pair_w = w + (6.0 + wing_w) * split_vis;
         let raw_nx = (CANVAS_W_DIP - pair_w) * 0.5 + shift;
         let nx = if shell_morphing { raw_nx } else { raw_nx.round() };
         let ny = (self.cfg.effective_top_margin_px() as f32).round();
@@ -1737,11 +2343,20 @@ impl App {
         );
         self.gpu
             .sync_sport_logos(self.sport_cache.logos_version, &self.sport_cache.logos);
-        self.gpu
-            .sync_app_icons(self.audio.icons_version, &self.audio.app_icons);
+        self.gpu.sync_app_icons(
+            self.audio.icons_version,
+            &self.audio.app_icons,
+            &self.audio.app_icon_revs,
+        );
 
         let shelf_items = self.shelf.snapshot_items();
-        let toast_str = self.toast.as_ref().map(|(s, _)| s.as_str());
+        let toast_val = self.toast_spring.val.clamp(0.0, 1.0);
+        let toast_tuple = self
+            .toast
+            .as_ref()
+            .filter(|_| toast_val > 0.005)
+            .map(|(s, k, _)| (s.as_str(), *k, toast_val));
+        let caret_visible = (self.caret_tick_at.elapsed().as_millis() / 530).is_multiple_of(2);
 
         let inp = UiFrameInput {
             canvas_w: CANVAS_W_DIP,
@@ -1767,10 +2382,22 @@ impl App {
             sport_league_filter: self.sport_league_filter,
             sport_search_active: self.sport_search_active,
             sport_search_query: &self.sport_search_query,
+            app_picker_slot: self.app_picker_slot,
+            app_picker_apps: &self.installed_apps,
+            app_picker_loading: self.installed_apps_loading,
+            app_picker_scroll: self.app_picker_scroll,
+            app_picker_search_active: self.app_picker_search_active,
+            app_picker_search_query: &self.app_picker_search_query,
+            note_input_active: self.note_input_active,
+            note_input_text: &self.note_input_text,
+            caret_visible,
             pinned: self.pinned,
             hover_pos: self.hover_pos,
+            pressed_action: self.pressed_action,
+            pill_hover_t: self.pill_hover_spring.val.clamp(0.0, 1.0),
             dragging_tab: self.tab_drag.and_then(|td| if td.reordering { Some((td.tab, td.cursor_x)) } else { None }),
             dragging_vol_active: self.dragging_vol.is_some() || self.dragging_vol_dial.is_some(),
+            dragging_bright_active: self.dragging_bright.is_some(),
             dragging_seek_active: self.dragging_seek.is_some(),
             dragging_focus_wheel: self.dragging_focus_wheel.is_some(),
             focus_wheel_frac: self.focus_wheel_spring.val.clamp(0.0, 1.0),
@@ -1778,9 +2405,12 @@ impl App {
             focus_finish_wave: self.focus_finish_wave_t(),
             focus_selected_day: self.focus_selected_day,
             dragging_app_vol_key: self.dragging_app_vol.as_ref().map(|(k, _)| k.as_str()),
+            wave_phase: self.wave_phase,
             cfg: &self.cfg,
             pal: &self.pal,
             media: &self.media_cache,
+            lyrics: &self.lyrics_cache,
+            controls: &self.controls_cache,
             audio: &self.audio,
             shelf_items: &shelf_items,
             shelf_scroll: self.shelf_scroll,
@@ -1796,7 +2426,9 @@ impl App {
             vault: &self.vault,
             clips_scroll: self.clips_scroll,
             notes_scroll: self.notes_scroll,
-            toast: toast_str,
+            toast: toast_tuple,
+            update_state: &self.update_state,
+            star_prompt_t: self.star_prompt_spring.val.clamp(0.0, 1.0),
         };
 
         let hits = &mut self.hits;
@@ -1959,6 +2591,51 @@ impl App {
                     self.dirty = true;
                 }
             }
+            UiAction::ControlsBrightnessSlider => {
+                if let Some(hit) = self
+                    .hits
+                    .iter()
+                    .find(|h| h.action == UiAction::ControlsBrightnessSlider)
+                    .copied()
+                {
+                    let track_r = Rect::new(hit.rect.x + 4.0, hit.rect.y, (hit.rect.w - 8.0).max(1.0), hit.rect.h);
+                    let frac = ((click_x - track_r.x) / track_r.w).clamp(0.0, 1.0);
+                    let pct = (frac * 100.0).round() as u8;
+                    self.controls_cache.brightness_pct = pct;
+                    self.controls.set_brightness(pct);
+                    self.dragging_bright = Some(track_r);
+                    unsafe {
+                        SetCapture(self.hwnd);
+                    }
+                    self.dirty = true;
+                }
+            }
+            UiAction::ControlsToggleWifi => {
+                self.controls.toggle_wifi();
+                self.controls_cache = self.controls.snapshot();
+                self.show_toast(if self.controls_cache.wifi_on { "Wi-Fi ON" } else { "Wi-Fi OFF" });
+            }
+            UiAction::ControlsOpenWifi => {
+                self.controls.open_wifi_flyout();
+            }
+            UiAction::ControlsToggleBluetooth => {
+                self.controls.toggle_bluetooth();
+                self.controls_cache = self.controls.snapshot();
+                self.show_toast(if self.controls_cache.bluetooth_on { "Bluetooth ON" } else { "Bluetooth OFF" });
+            }
+            UiAction::ControlsOpenBluetooth => {
+                self.controls.open_bluetooth_settings();
+            }
+            UiAction::ControlsToggleNightLight => {
+                self.controls.open_night_light();
+                self.show_toast("Opening Night Light");
+            }
+            UiAction::ControlsOpenMixer => {
+                self.audio.refresh_sessions();
+                self.media_mixer_open = true;
+                self.switch_tab(TabId::Media);
+                self.dirty = true;
+            }
             UiAction::AudioAppToggleMute(idx) => {
                 if let Some(key) = self.audio.sessions.get(idx).map(|s| s.key.clone()) {
                     self.audio.toggle_app_mute(&key);
@@ -2041,7 +2718,7 @@ impl App {
             UiAction::ShelfItemDrag(idx) => {
                 let items = self.shelf.snapshot_items();
                 if let Some(it) = items.get(idx) {
-                    if ShelfManager::copy_files_to_clipboard(&[it.path.clone()]) {
+                    if ShelfManager::copy_files_to_clipboard(std::slice::from_ref(&it.path)) {
                         self.show_toast(format!("Copied '{}' — drag out or Ctrl+V", it.name));
                     }
                 }
@@ -2154,7 +2831,9 @@ impl App {
             UiAction::SportOpenPicker => {
                 self.sport_picker_open = true;
                 self.sport_search_active = false;
-                let _ = self.sport_tx.send(SportCmd::PrefetchPresetLogos);
+                let _ = self
+                    .sport_tx
+                    .send(SportCmd::PrefetchPresetLogos(self.sport_league_filter));
                 self.dirty = true;
             }
             UiAction::SportClosePicker => {
@@ -2168,15 +2847,12 @@ impl App {
             }
             UiAction::SportFocusSearch => {
                 self.sport_search_active = true;
-                unsafe {
-                    let _ = SetForegroundWindow(self.hwnd);
-                }
-                self.dirty = true;
+                self.focus_for_typing();
             }
             UiAction::SportClearSearch => {
                 self.sport_search_query.clear();
-                self.sport_search_active = false;
                 self.sport_search_dirty_at = None;
+                self.caret_tick_at = Instant::now();
                 let _ = self.sport_tx.send(SportCmd::ClearSearch);
                 self.dirty = true;
             }
@@ -2185,6 +2861,7 @@ impl App {
                 self.sport_search_active = false;
                 self.sport_search_query.clear();
                 let _ = self.sport_tx.send(SportCmd::ClearSearch);
+                let _ = self.sport_tx.send(SportCmd::PrefetchPresetLogos(f));
                 self.dirty = true;
             }
             UiAction::SportSelectClub(idx) => {
@@ -2305,24 +2982,63 @@ impl App {
                 }
             }
             UiAction::QuickAppPick(slot_idx) => {
-                if self.quick_app_pick_busy.swap(true, Ordering::AcqRel) {
-                    return;
-                }
-                let tx = self.quick_app_pick_tx.clone();
-                let busy = Arc::clone(&self.quick_app_pick_busy);
-                std::thread::spawn(move || {
-                    if let Some((name, path)) = pick_quick_app_dialog() {
-                        let ico = extract_quick_app_icon(&path);
-                        let _ = tx.send((slot_idx, name, path, ico));
+                self.app_picker_slot = Some(slot_idx);
+                self.app_picker_scroll = 0;
+                self.app_picker_search_query.clear();
+                self.app_picker_search_active = false;
+                self.start_installed_apps_scan();
+                self.dirty = true;
+            }
+            UiAction::QuickAppSelectInstalled(app_idx) => {
+                if let (Some(slot_idx), Some(app)) =
+                    (self.app_picker_slot, self.installed_apps.get(app_idx).cloned())
+                {
+                    self.cfg.normalize_quick_apps();
+                    if let Some(slot) = self.cfg.quick_apps.get_mut(slot_idx) {
+                        slot.name = app.name.clone();
+                        slot.path = app.launch_target.clone();
+                        self.cfg.save();
+                        if let Some(buf) = self.audio.app_icons.get(&app.icon_key).cloned() {
+                            self.audio.set_icon(dock_slot_icon_key(slot_idx), buf);
+                        } else if let Some(buf) = extract_quick_app_icon(&app.launch_target) {
+                            self.audio.set_icon(dock_slot_icon_key(slot_idx), buf);
+                        }
+                        self.app_picker_slot = None;
+                        self.app_picker_search_active = false;
+                        self.app_picker_search_query.clear();
+                        self.show_toast(format!("Pinned {} · Right-click to edit", app.name));
                     }
-                    busy.store(false, Ordering::Release);
-                });
+                }
+            }
+            UiAction::QuickAppBrowseCustom => {
+                let slot_idx = self.app_picker_slot.unwrap_or(0);
+                self.app_picker_search_active = false;
+                self.launch_custom_exe_dialog(slot_idx);
+            }
+            UiAction::QuickAppClosePicker => {
+                self.app_picker_slot = None;
+                self.app_picker_search_active = false;
+                self.app_picker_search_query.clear();
+                self.dirty = true;
+            }
+            UiAction::QuickAppFocusSearch => {
+                self.app_picker_search_active = true;
+                self.focus_for_typing();
+            }
+            UiAction::QuickAppClearSearch => {
+                self.app_picker_search_query.clear();
+                self.app_picker_scroll = 0;
+                self.caret_tick_at = Instant::now();
+                self.dirty = true;
             }
             UiAction::QuickAppClear(slot_idx) => {
                 self.cfg.normalize_quick_apps();
                 if let Some(slot) = self.cfg.quick_apps.get_mut(slot_idx) {
                     *slot = QuickAppSlot::default();
                     self.cfg.save();
+                    self.audio.remove_icon(&dock_slot_icon_key(slot_idx));
+                    self.app_picker_slot = None;
+                    self.app_picker_search_active = false;
                     self.show_toast("Cleared app slot");
                     self.dirty = true;
                 }
@@ -2346,9 +3062,9 @@ impl App {
                 }
                 set_caffeine(self.system_cache.caffeine_on);
                 self.show_toast(if self.system_cache.caffeine_on {
-                    "Caffeinate ON — Staying awake"
+                    "Caffeine ON — Display stays awake"
                 } else {
-                    "Caffeinate OFF"
+                    "Caffeine OFF"
                 });
             }
             UiAction::ClipCopy(idx) => {
@@ -2360,6 +3076,11 @@ impl App {
                 self.vault.toggle_pin_clip(idx);
                 self.dirty = true;
             }
+            UiAction::ClipToTodo(idx) => {
+                if self.vault.add_clip_to_notes(idx) {
+                    self.show_toast("Added clip to To-Do");
+                }
+            }
             UiAction::ClipDelete(idx) => {
                 self.vault.delete_clip(idx);
                 self.dirty = true;
@@ -2369,11 +3090,25 @@ impl App {
                 self.clips_scroll = 0;
                 self.show_toast("Cleared unpinned clips");
             }
+            UiAction::NoteFocusInput => {
+                self.note_input_active = true;
+                self.focus_for_typing();
+            }
+            UiAction::NoteSubmitInput => {
+                let text = self.note_input_text.trim().to_string();
+                if !text.is_empty() && self.vault.add_note_text(&text) {
+                    self.note_input_text.clear();
+                    self.notes_scroll = 0;
+                    self.caret_tick_at = Instant::now();
+                    self.show_toast("Added task to To-Do");
+                }
+            }
             UiAction::NoteAddFromClip => {
                 if self.vault.add_note_from_clipboard() {
-                    self.show_toast("Saved clipboard as Quick Note");
+                    self.notes_scroll = 0;
+                    self.show_toast("Saved clipboard to To-Do");
                 } else {
-                    self.show_toast("Copy some text first, then click Save Clip");
+                    self.show_toast("Copy some text first, then click + Save Clip");
                 }
             }
             UiAction::NoteToggleDone(idx) => {
@@ -2408,10 +3143,26 @@ impl App {
                 self.show_toast(format!("Theme: {}", t.name()));
             }
             UiAction::SetAccent(a) => {
+                self.cfg.sync_windows_accent = false;
                 self.cfg.accent = a;
                 self.pal = ThemePalette::from_config(&self.cfg);
                 self.cfg.save();
                 self.show_toast(format!("Accent: {}", a.name()));
+            }
+            UiAction::ToggleSyncWindowsAccent => {
+                self.cfg.sync_windows_accent = !self.cfg.sync_windows_accent;
+                self.pal = ThemePalette::from_config(&self.cfg);
+                self.cfg.save();
+                self.show_toast(if self.cfg.sync_windows_accent {
+                    "Synced to Windows Accent"
+                } else {
+                    "Custom Accent Color"
+                });
+            }
+            UiAction::ToggleLyrics => {
+                self.cfg.show_lyrics = !self.cfg.show_lyrics;
+                self.cfg.save();
+                self.dirty = true;
             }
             UiAction::CycleCornerStyle => {
                 self.cfg.corner_style = self.cfg.corner_style.next();
@@ -2511,6 +3262,43 @@ impl App {
                 self.cfg.save();
                 self.dirty = true;
             }
+            UiAction::CheckForUpdates => {
+                if self.update_state.is_busy() {
+                    self.show_toast("Update already in progress...");
+                } else if let UpdateState::ManualAvailable { ref html_url, .. } = self.update_state
+                {
+                    open_url_in_browser(html_url);
+                    self.show_toast("Opened GitHub Releases");
+                } else {
+                    self.update_state = UpdateState::Checking;
+                    spawn_check_and_update(self.update_tx.clone(), self.hwnd.0 as isize);
+                    self.show_toast("Checking for updates...");
+                }
+            }
+            UiAction::StarPromptOpenGitHub => {
+                self.star_prompt_active = false;
+                self.star_prompt_until = None;
+                self.star_prompt_spring.snap(0.0);
+                self.cfg.star_prompt_starred = true;
+                self.cfg.save();
+                open_url_in_browser(GITHUB_REPO_URL);
+                self.show_toast("Thank you for the support!");
+            }
+            UiAction::StarPromptDismiss => {
+                self.star_prompt_until = Some(Instant::now());
+                self.star_prompt_spring.target = 0.0;
+                self.usage_active_secs = 0.0;
+                let now_unix = current_unix_secs();
+                let nanos = std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map(|d| d.subsec_nanos() as u64)
+                    .unwrap_or(0);
+                let seed = now_unix ^ (nanos << 13) ^ (std::process::id() as u64);
+                self.cfg.star_prompt_next_at_unix = next_star_prompt_unix(now_unix, seed);
+                self.cfg.save();
+                self.last_frame = Instant::now();
+                self.dirty = true;
+            }
         }
     }
 
@@ -2521,13 +3309,14 @@ impl App {
                 .cfg
                 .quick_apps
                 .get(slot_idx)
-                .map_or(true, |s| s.is_empty());
-            let _ = AppendMenuW(menu, MF_STRING, 201, w!("Choose App (.exe / .lnk)..."));
+                .is_none_or(|s| s.is_empty());
+            let _ = AppendMenuW(menu, MF_STRING, 201, w!("Choose Installed App..."));
+            let _ = AppendMenuW(menu, MF_STRING, 204, w!("Browse Custom .exe..."));
             if !is_empty {
                 let _ = AppendMenuW(menu, MF_STRING, 202, w!("Clear Slot"));
             }
             let _ = AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null());
-            let _ = AppendMenuW(menu, MF_STRING, 203, w!("Onyx Menu..."));
+            let _ = AppendMenuW(menu, MF_STRING, 203, w!("RustyNotch Menu..."));
 
             let mut pt = POINT::default();
             let _ = GetCursorPos(&mut pt);
@@ -2546,6 +3335,7 @@ impl App {
 
             match cmd {
                 201 => self.execute_action(UiAction::QuickAppPick(slot_idx), 0.0),
+                204 => self.launch_custom_exe_dialog(slot_idx),
                 202 => self.execute_action(UiAction::QuickAppClear(slot_idx), 0.0),
                 203 => self.show_context_menu(),
                 _ => {}
@@ -2560,17 +3350,20 @@ impl App {
                 if b { MF_STRING | MF_CHECKED } else { MF_STRING | MF_UNCHECKED }
             };
 
-            let _ = AppendMenuW(menu, MF_STRING, 100, w!("Open Onyx Style Studio"));
-            let _ = AppendMenuW(menu, MF_STRING, 105, w!("Customize Idle Pill"));
+            let _ = AppendMenuW(menu, MF_STRING, 100, w!("Open RustyNotch Style Studio"));
+            let _ = AppendMenuW(menu, MF_STRING, 105, w!("Customize Idle & Split Pill"));
             let _ = AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null());
-            let _ = AppendMenuW(menu, f_chk(self.cfg.theme == ThemeId::ObsidianOled), 101, w!("Theme: Obsidian (Pure OLED Stealth)"));
-            let _ = AppendMenuW(menu, f_chk(self.cfg.theme == ThemeId::LiquidGlass), 102, w!("Theme: Liquid Glass"));
-            let _ = AppendMenuW(menu, f_chk(self.cfg.theme == ThemeId::GraphiteVelvet), 103, w!("Theme: Graphite (Cockpit Blade)"));
+            let _ = AppendMenuW(menu, f_chk(self.cfg.theme == ThemeId::Velvet), 101, w!("Surface: Velvet Glass (Frosted Dark)"));
+            let _ = AppendMenuW(menu, f_chk(self.cfg.theme == ThemeId::Oled), 102, w!("Surface: Pure OLED Black"));
             let _ = AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null());
+            let _ = AppendMenuW(menu, f_chk(self.cfg.corner_style.is_split_dual()), 108, w!("Split Island Mode"));
             let _ = AppendMenuW(menu, f_chk(self.cfg.gaming_zero_mode), 110, w!("Gaming Zero-Resource Hide"));
             let _ = AppendMenuW(menu, f_chk(self.pinned), 111, w!("Pin Notch Open"));
             let _ = AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null());
-            let _ = AppendMenuW(menu, MF_STRING, 199, w!("Quit Onyx"));
+            let _ = AppendMenuW(menu, MF_STRING, 112, w!("Check for Updates..."));
+            let _ = AppendMenuW(menu, MF_STRING, 113, w!("Star RustyNotch on GitHub"));
+            let _ = AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null());
+            let _ = AppendMenuW(menu, MF_STRING, 199, w!("Quit RustyNotch"));
 
             let mut pt = POINT::default();
             let _ = GetCursorPos(&mut pt);
@@ -2598,11 +3391,27 @@ impl App {
                     self.switch_tab(TabId::Settings);
                     self.set_expanded(true);
                 }
-                101 => self.execute_action(UiAction::SetTheme(ThemeId::ObsidianOled), 0.0),
-                102 => self.execute_action(UiAction::SetTheme(ThemeId::LiquidGlass), 0.0),
-                103 => self.execute_action(UiAction::SetTheme(ThemeId::GraphiteVelvet), 0.0),
+                101 => self.execute_action(UiAction::SetTheme(ThemeId::Velvet), 0.0),
+                102 => self.execute_action(UiAction::SetTheme(ThemeId::Oled), 0.0),
+                108 => {
+                    self.cfg.corner_style = if self.cfg.corner_style.is_split_dual() {
+                        CornerStyle::Pill
+                    } else {
+                        CornerStyle::SplitDual
+                    };
+                    self.cfg.save();
+                    self.last_rgn = (false, 0, 0, 0, 0, 0, 0, 0, 0);
+                    self.show_toast(format!("Shape: {}", self.cfg.corner_style.label()));
+                }
                 110 => self.execute_action(UiAction::ToggleGamingZero, 0.0),
                 111 => self.execute_action(UiAction::TogglePin, 0.0),
+                112 => self.execute_action(UiAction::CheckForUpdates, 0.0),
+                113 => {
+                    self.cfg.star_prompt_starred = true;
+                    self.cfg.save();
+                    open_url_in_browser(GITHUB_REPO_URL);
+                    self.show_toast("Thank you for the support!");
+                }
                 199 => {
                     let _ = DestroyWindow(self.hwnd);
                 }
@@ -2656,6 +3465,7 @@ unsafe extern "system" fn wnd_proc(
             }
             app.dragging_seek = None;
             app.dragging_focus_wheel = None;
+            app.pressed_action = None;
             if let Some(td) = app.tab_drag.take() {
                 if td.moved {
                     app.cfg.save();
@@ -2668,8 +3478,73 @@ unsafe extern "system" fn wnd_proc(
         }
 
         WM_CHAR => {
-            if app.sport_search_active && app.expanded && app.active_tab == TabId::Sport {
-                if let Some(ch) = char::from_u32(wparam.0 as u32) {
+            if let Some(ch) = char::from_u32(wparam.0 as u32) {
+                if app.note_input_active && app.expanded && app.active_tab == TabId::Notes {
+                    app.caret_tick_at = Instant::now();
+                    if ch == '\x08' {
+                        app.note_input_text.pop();
+                        app.dirty = true;
+                    } else if ch == '\r' || ch == '\n' {
+                        app.execute_action(UiAction::NoteSubmitInput, 0.0);
+                    } else if ch == '\x1b' {
+                        app.note_input_active = false;
+                        app.dirty = true;
+                    } else if ch == '\x16' {
+                        // Ctrl+V: paste clipboard text cleanly into manual To-Do input!
+                        if let Some(clip) = crate::vault::read_clipboard_text() {
+                            let one_line: String = clip
+                                .lines()
+                                .map(str::trim)
+                                .filter(|l| !l.is_empty())
+                                .collect::<Vec<_>>()
+                                .join(" ");
+                            for c in one_line.chars() {
+                                if app.note_input_text.chars().count() >= 120 {
+                                    break;
+                                }
+                                app.note_input_text.push(c);
+                            }
+                            app.dirty = true;
+                        }
+                    } else if !ch.is_control() && app.note_input_text.chars().count() < 120 {
+                        app.note_input_text.push(ch);
+                        app.dirty = true;
+                    }
+                    return LRESULT(0);
+                }
+
+                if app.app_picker_search_active
+                    && app.expanded
+                    && app.active_tab == TabId::System
+                    && app.app_picker_slot.is_some()
+                {
+                    app.caret_tick_at = Instant::now();
+                    if ch == '\x08' {
+                        app.app_picker_search_query.pop();
+                        app.app_picker_scroll = 0;
+                        app.dirty = true;
+                    } else if ch == '\r' || ch == '\n' {
+                        let q_low = app.app_picker_search_query.trim().to_ascii_lowercase();
+                        if let Some((idx, _)) = app
+                            .installed_apps
+                            .iter()
+                            .enumerate()
+                            .find(|(_, a)| q_low.is_empty() || a.name.to_ascii_lowercase().contains(&q_low))
+                        {
+                            app.execute_action(UiAction::QuickAppSelectInstalled(idx), 0.0);
+                        }
+                    } else if ch == '\x1b' {
+                        app.app_picker_search_active = false;
+                        app.dirty = true;
+                    } else if !ch.is_control() && app.app_picker_search_query.chars().count() < 36 {
+                        app.app_picker_search_query.push(ch);
+                        app.app_picker_scroll = 0;
+                        app.dirty = true;
+                    }
+                    return LRESULT(0);
+                }
+
+                if app.sport_search_active && app.expanded && app.active_tab == TabId::Sport {
                     if ch == '\x08' {
                         // Backspace
                         app.sport_search_query.pop();
@@ -2689,16 +3564,34 @@ unsafe extern "system" fn wnd_proc(
                         app.sport_search_dirty_at = Some(Instant::now());
                         app.dirty = true;
                     }
+                    return LRESULT(0);
                 }
-                return LRESULT(0);
             }
         }
 
         WM_KEYDOWN => {
-            if app.sport_search_active && wparam.0 == 0x1B {
-                app.sport_search_active = false;
-                app.dirty = true;
-                return LRESULT(0);
+            if wparam.0 == 0x1B {
+                if app.note_input_active {
+                    app.note_input_active = false;
+                    app.dirty = true;
+                    return LRESULT(0);
+                } else if app.app_picker_search_active {
+                    app.app_picker_search_active = false;
+                    app.dirty = true;
+                    return LRESULT(0);
+                } else if app.app_picker_slot.is_some() {
+                    app.app_picker_slot = None;
+                    app.dirty = true;
+                    return LRESULT(0);
+                } else if app.sport_search_active {
+                    app.sport_search_active = false;
+                    app.dirty = true;
+                    return LRESULT(0);
+                } else if app.expanded {
+                    app.pinned = false;
+                    app.set_expanded(false);
+                    return LRESULT(0);
+                }
             }
         }
 
@@ -2743,10 +3636,18 @@ unsafe extern "system" fn wnd_proc(
                 return LRESULT(0);
             }
 
-            // 1. Active Master Volume Slider / Rotary Dial Drag (0.001ms visual + 36Hz COM commit!)
+            // 1. Active Master Volume / Brightness Slider Drag
             if let Some(vr) = app.dragging_vol {
                 let frac = ((px - vr.x) / vr.w.max(1.0)).clamp(0.0, 1.0);
                 app.audio.set_volume_throttled(frac, false);
+                app.dirty = true;
+                return LRESULT(0);
+            }
+            if let Some(br) = app.dragging_bright {
+                let frac = ((px - br.x) / br.w.max(1.0)).clamp(0.0, 1.0);
+                let pct = (frac * 100.0).round() as u8;
+                app.controls_cache.brightness_pct = pct;
+                app.controls.set_brightness(pct);
                 app.dirty = true;
                 return LRESULT(0);
             }
@@ -2809,12 +3710,15 @@ unsafe extern "system" fn wnd_proc(
             let over_wing = !app.expanded
                 && app
                     .split_wing_rect
-                    .map_or(false, |wr| wr.contains(px, py));
+                    .is_some_and(|wr| wr.contains(px, py));
 
             if !app.hovered {
                 app.hovered = true;
                 app.leave_since = None;
-                if !app.expanded && !over_wing {
+                let scroll_cool = app
+                    .vol_scroll_cooldown_until
+                    .is_some_and(|u| Instant::now() < u);
+                if !app.expanded && !over_wing && !scroll_cool {
                     app.hover_since = Some(Instant::now());
                     app.set_hover_timer(true);
                 }
@@ -2825,9 +3729,13 @@ unsafe extern "system" fn wnd_proc(
                     dwHoverTime: 0,
                 };
                 let _ = TrackMouseEvent(&mut tme);
+                app.dirty = true;
             } else if !app.expanded {
-                if over_wing {
-                    // Hovering the interactive Split Wing keeps the notch collapsed so you can click wing controls directly!
+                let scroll_cool = app
+                    .vol_scroll_cooldown_until
+                    .is_some_and(|u| Instant::now() < u);
+                if over_wing || scroll_cool {
+                    // Hovering the interactive Split Wing or scrolling volume keeps the notch collapsed!
                     app.hover_since = None;
                 } else if app.hover_since.is_none() && app.notch_rect.contains(px, py) {
                     app.hover_since = Some(Instant::now());
@@ -2853,13 +3761,14 @@ unsafe extern "system" fn wnd_proc(
             app.hovered = false;
             app.hover_pos = None;
             app.last_hovered_action = None;
+            app.pressed_action = None;
             app.hover_since = None;
             app.pending_shelf_drag = None;
             if app.expanded
                 && !app.pinned
                 && !app.size_morphing
-                && !app.size_grace_until.map_or(false, |t| Instant::now() < t)
-                && !app.sport_search_active
+                && !app.size_grace_until.is_some_and(|t| Instant::now() < t)
+                && !app.is_text_input_active()
                 && app.dragging_vol.is_none()
                 && app.dragging_vol_dial.is_none()
                 && app.dragging_app_vol.is_none()
@@ -2879,6 +3788,7 @@ unsafe extern "system" fn wnd_proc(
             if !app.expanded {
                 if let Some(hit) = app.hits.iter().find(|h| h.rect.contains(px, py)).copied() {
                     app.hover_since = None;
+                    app.pressed_action = Some(hit.action);
                     app.execute_action(hit.action, px);
                 } else {
                     app.hover_since = None;
@@ -2888,8 +3798,15 @@ unsafe extern "system" fn wnd_proc(
             }
 
             if let Some(hit) = app.hits.iter().find(|h| h.rect.contains(px, py)).copied() {
-                if hit.action != UiAction::SportFocusSearch {
+                app.pressed_action = Some(hit.action);
+                if hit.action != UiAction::SportFocusSearch && hit.action != UiAction::SportClearSearch {
                     app.sport_search_active = false;
+                }
+                if hit.action != UiAction::QuickAppFocusSearch && hit.action != UiAction::QuickAppClearSearch {
+                    app.app_picker_search_active = false;
+                }
+                if hit.action != UiAction::NoteFocusInput && hit.action != UiAction::NoteSubmitInput {
+                    app.note_input_active = false;
                 }
                 match hit.action {
                     UiAction::SelectTab(tab) => {
@@ -2925,8 +3842,10 @@ unsafe extern "system" fn wnd_proc(
                         app.execute_action(other, px);
                     }
                 }
-            } else if app.sport_search_active {
+            } else if app.is_text_input_active() {
                 app.sport_search_active = false;
+                app.app_picker_search_active = false;
+                app.note_input_active = false;
                 app.dirty = true;
             }
             return LRESULT(0);
@@ -2934,6 +3853,9 @@ unsafe extern "system" fn wnd_proc(
 
         WM_LBUTTONUP => {
             let (px, _py) = dip_from_lparam(lparam, app.dpi);
+            if app.pressed_action.take().is_some() {
+                app.dirty = true;
+            }
             if let Some(td) = app.tab_drag.take() {
                 let _ = ReleaseCapture();
                 if td.moved {
@@ -2961,6 +3883,14 @@ unsafe extern "system" fn wnd_proc(
             if let Some(vr) = app.dragging_vol.take() {
                 let frac = ((px - vr.x) / vr.w.max(1.0)).clamp(0.0, 1.0);
                 app.audio.set_volume_throttled(frac, true);
+                let _ = ReleaseCapture();
+                app.dirty = true;
+            }
+            if let Some(br) = app.dragging_bright.take() {
+                let frac = ((px - br.x) / br.w.max(1.0)).clamp(0.0, 1.0);
+                let pct = (frac * 100.0).round() as u8;
+                app.controls_cache.brightness_pct = pct;
+                app.controls.set_brightness(pct);
                 let _ = ReleaseCapture();
                 app.dirty = true;
             }
@@ -2999,7 +3929,7 @@ unsafe extern "system" fn wnd_proc(
             if !app.expanded
                 && app
                     .split_wing_rect
-                    .map_or(false, |wr| wr.contains(px, py))
+                    .is_some_and(|wr| wr.contains(px, py))
             {
                 app.execute_action(UiAction::CycleSplitWingMode, px);
                 return LRESULT(0);
@@ -3020,10 +3950,10 @@ unsafe extern "system" fn wnd_proc(
 
         WM_SETCURSOR => {
             if (lparam.0 & 0xFFFF) as u32 == HTCLIENT {
-                let cur_id = if app.tab_drag.map_or(false, |td| td.reordering) {
+                let cur_id = if app.tab_drag.is_some_and(|td| td.reordering) {
                     IDC_SIZEWE
                 } else {
-                    let over_interactive = app.hover_pos.map_or(false, |(hx, hy)| {
+                    let over_interactive = app.hover_pos.is_some_and(|(hx, hy)| {
                         app.hits.iter().any(|h| h.rect.contains(hx, hy))
                     });
                     if over_interactive { IDC_HAND } else { IDC_ARROW }
@@ -3041,7 +3971,7 @@ unsafe extern "system" fn wnd_proc(
                 && app
                     .split_wing_rect
                     .zip(app.hover_pos)
-                    .map_or(false, |(wr, (hx, hy))| wr.contains(hx, hy));
+                    .is_some_and(|(wr, (hx, hy))| wr.contains(hx, hy));
             if over_wing {
                 if app.cfg.split_wing_mode == SplitWingMode::MicAudio {
                     app.audio.adjust_volume(delta * 0.04);
@@ -3105,6 +4035,27 @@ unsafe extern "system" fn wnd_proc(
                 }
                 app.audio.adjust_volume(delta * 0.04);
                 app.dirty = true;
+            } else if app.expanded
+                && app.active_tab == TabId::System
+                && app.app_picker_slot.is_some()
+            {
+                let (cols, rows) = app_picker_grid(app.cfg.scale);
+                let cap = cols * rows;
+                let q_low = app.app_picker_search_query.trim().to_ascii_lowercase();
+                let count = app
+                    .installed_apps
+                    .iter()
+                    .filter(|a| q_low.is_empty() || a.name.to_ascii_lowercase().contains(&q_low))
+                    .count();
+                if count > cap {
+                    let max_sc = count.saturating_sub(cap);
+                    if delta < 0.0 {
+                        app.app_picker_scroll = (app.app_picker_scroll + cols).min(max_sc);
+                    } else {
+                        app.app_picker_scroll = app.app_picker_scroll.saturating_sub(cols);
+                    }
+                    app.dirty = true;
+                }
             } else if app.expanded && app.active_tab == TabId::Shelf && app.shelf.count() > vis_shelf {
                 let step = s_cols;
                 if delta < 0.0 {
@@ -3140,6 +4091,9 @@ unsafe extern "system" fn wnd_proc(
                 }
                 app.dirty = true;
             } else if !app.expanded {
+                // Cancel hover-to-expand while scrolling volume on the collapsed pill!
+                app.hover_since = None;
+                app.vol_scroll_cooldown_until = Some(Instant::now() + Duration::from_millis(700));
                 app.audio.adjust_volume(delta * 0.04);
                 if app.cfg.volume_osd {
                     app.vol_osd_until = Some(Instant::now() + Duration::from_millis(1350));
@@ -3150,14 +4104,13 @@ unsafe extern "system" fn wnd_proc(
         }
 
         WM_CLIPBOARDUPDATE => {
-            if !app.in_gaming_zero_mode && app.cfg.tab_clipboard {
-                if app.vault.on_clipboard_update()
+            if !app.in_gaming_zero_mode && app.cfg.tab_clipboard
+                && app.vault.on_clipboard_update()
                     && app.expanded
                     && app.active_tab == TabId::Clipboard
                 {
                     app.dirty = true;
                 }
-            }
             return LRESULT(0);
         }
 
@@ -3227,9 +4180,8 @@ unsafe extern "system" fn wnd_proc(
                 }
                 4 => {
                     let theme = match lparam.0 {
-                        0 => ThemeId::ObsidianOled,
-                        1 => ThemeId::LiquidGlass,
-                        2 => ThemeId::GraphiteVelvet,
+                        0 => ThemeId::Velvet,
+                        1 => ThemeId::Oled,
                         _ => app.cfg.theme,
                     };
                     app.cfg.theme = theme;
@@ -3246,7 +4198,9 @@ unsafe extern "system" fn wnd_proc(
                 8 => {
                     app.sport_picker_open = lparam.0 != 0;
                     if app.sport_picker_open {
-                        let _ = app.sport_tx.send(SportCmd::PrefetchPresetLogos);
+                        let _ = app
+                            .sport_tx
+                            .send(SportCmd::PrefetchPresetLogos(app.sport_league_filter));
                     }
                     app.dirty = true;
                 }
@@ -3278,6 +4232,14 @@ unsafe extern "system" fn wnd_proc(
             return LRESULT(0);
         }
 
+        WM_UPDATE_WAKE => {
+            app.poll_slow_workers();
+            if !app.is_morphing() && !app.is_actively_dragging() {
+                app.step_and_render();
+            }
+            return LRESULT(0);
+        }
+
         WM_TRAYICON => {
             let ev = (lparam.0 & 0xFFFF) as u32;
             if ev == WM_LBUTTONUP {
@@ -3293,13 +4255,12 @@ unsafe extern "system" fn wnd_proc(
 
         WM_DPICHANGED => {
             let new_dpi = (wparam.0 & 0xFFFF) as u16 as f32;
-            if new_dpi >= 96.0 {
-                app.dpi = new_dpi;
-                app.gpu.update_dpi(new_dpi);
-                app.last_rgn = (false, 0, 0, 0, 0, 0, 0, 0, 0);
-                app.reposition_window();
-                app.dirty = true;
-            }
+            app.refresh_display_profile(if new_dpi >= 96.0 { Some(new_dpi) } else { None });
+            return LRESULT(0);
+        }
+
+        WM_DISPLAYCHANGE => {
+            app.refresh_display_profile(None);
             return LRESULT(0);
         }
 
@@ -3312,7 +4273,9 @@ unsafe extern "system" fn wnd_proc(
                     }
                 }
                 TIMER_FAST => {
-                    app.tick_eq(0.045);
+                    let eq_dt = app.last_eq_tick.elapsed().as_secs_f32();
+                    app.last_eq_tick = Instant::now();
+                    app.tick_eq(eq_dt);
                     if !app.is_morphing() && !app.is_actively_dragging() {
                         app.step_and_render();
                     }
@@ -3368,7 +4331,7 @@ fn handle_cli_flags() -> bool {
                     windows::Win32::System::Console::ATTACH_PARENT_PROCESS,
                 );
             }
-            println!("onyx {}", env!("CARGO_PKG_VERSION"));
+            println!("rustynotch {}", env!("CARGO_PKG_VERSION"));
             true
         }
         "-h" | "--help" => {
@@ -3378,7 +4341,7 @@ fn handle_cli_flags() -> bool {
                 );
             }
             println!(
-                "Onyx {} — Pure-Rust Dynamic Island & Desktop Notch for Windows 11\n\
+                "RustyNotch {} — Pure-Rust Dynamic Island & Desktop Notch for Windows 11\n\
                  License: GPL-3.0-or-later\n\
                  Homepage: https://github.com/HANDOFLORDD/onyx\n\n\
                  USAGE:\n    onyx.exe [OPTIONS]\n\n\
@@ -3404,10 +4367,33 @@ fn handle_cli_flags() -> bool {
     }
 }
 
+/// Acquires the single-instance mutex. When relaunched by the self-updater (`wait_for_old == true`),
+/// waits cleanly up to 6 seconds for the previous process to exit and release its mutex.
+unsafe fn acquire_single_instance_mutex(wait_for_old: bool) -> Option<HANDLE> {
+    let attempts = if wait_for_old { 60 } else { 1 };
+    for attempt in 0..attempts {
+        if attempt > 0 {
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        let Ok(h) = CreateMutexW(None, true, w!("Local\\OnyxNotchSingleInstance")) else {
+            return None;
+        };
+        if windows::Win32::Foundation::GetLastError()
+            != windows::Win32::Foundation::ERROR_ALREADY_EXISTS
+        {
+            return Some(h);
+        }
+        let _ = CloseHandle(h);
+    }
+    None
+}
+
 fn main() {
     if handle_cli_flags() {
         return;
     }
+
+    let just_updated_ver = handle_post_update_startup();
 
     // Zero-RAM panic crash diagnostics so any unexpected panic logs file:line cleanly to crash.log
     std::panic::set_hook(Box::new(|info| {
@@ -3441,20 +4427,21 @@ fn main() {
     unsafe {
         let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
 
-        let _mutex = CreateMutexW(None, true, w!("Local\\OnyxNotchSingleInstance"));
-        if windows::Win32::Foundation::GetLastError()
-            == windows::Win32::Foundation::ERROR_ALREADY_EXISTS
-        {
-            return;
-        }
+        let _mutex = match acquire_single_instance_mutex(just_updated_ver.is_some()) {
+            Some(h) => h,
+            None => return,
+        };
 
         let _ = OleInitialize(None);
 
         let hinstance = GetModuleHandleW(None).unwrap_or_default();
         let class_name = w!("OnyxNotchWindowClass");
+        let app_hicon = App::create_rustynotch_icon()
+            .unwrap_or_else(|| LoadIconW(None, IDI_APPLICATION).unwrap_or_default());
         let wc = WNDCLASSW {
             lpfnWndProc: Some(wnd_proc),
             hInstance: hinstance.into(),
+            hIcon: app_hicon,
             hCursor: LoadCursorW(None, IDC_ARROW).unwrap_or_default(),
             lpszClassName: class_name,
             ..Default::default()
@@ -3464,7 +4451,7 @@ fn main() {
         let hwnd = CreateWindowExW(
             WS_EX_NOREDIRECTIONBITMAP | WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_NOACTIVATE,
             class_name,
-            w!("Onyx V4"),
+            w!("RustyNotch"),
             WS_POPUP,
             CW_USEDEFAULT,
             CW_USEDEFAULT,
@@ -3494,9 +4481,13 @@ fn main() {
 
         let _ = SetTimer(hwnd, TIMER_SLOW, 280, None);
         let _ = SetTimer(hwnd, TIMER_FG_CHECK, 900, None);
+        app.add_tray_icon();
         app.sync_fast_timer();
 
         let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
+        if let Some(ver) = just_updated_ver {
+            app.show_toast(format!("Updated to {ver}!"));
+        }
         app.render_now();
 
         let mut msg = MSG::default();

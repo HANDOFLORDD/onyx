@@ -1,11 +1,11 @@
 [package]
 name = "onyx"
-version = "4.4.0"
+version = "5.0.0"
 edition = "2021"
 license = "GPL-3.0-or-later"
 repository = "https://github.com/HANDOFLORDD/onyx"
 authors = ["HANDOFLORDD <367636860+HANDOFLORDD@users.noreply.github.com>"]
-description = "Onyx — Ultra-lightweight Pure-Rust GPU Direct2D Dynamic Notch for Windows 11 (Media, Per-App Mixer, Multi-Sport Live Scores, File Shelf, Focus & System)"
+description = "RustyNotch (formerly Onyx) — Ultra-lightweight Pure-Rust GPU Direct2D Dynamic Island & Notch for Windows 11 (Media, Quick Controls, Per-App Mixer, Multi-Sport Live Scores, File Shelf, Focus & System)"
 
 [dependencies]
 serde = { version = "1.0", features = ["derive"] }
@@ -17,6 +17,7 @@ windows-core = "0.58.0"
 version = "0.58.0"
 features = [
     "implement",
+    "Devices_Radios",
     "Foundation",
     "Foundation_Collections",
     "Foundation_Numerics",
@@ -29,6 +30,7 @@ features = [
     "UI",
     "UI_Composition",
     "UI_Composition_Desktop",
+    "UI_ViewManagement",
     "Win32_Devices_FunctionDiscovery",
     "Win32_Foundation",
     "Win32_Graphics_Direct2D",
@@ -53,6 +55,7 @@ features = [
     "Win32_System_Com_StructuredStorage",
     "Win32_System_Console",
     "Win32_System_DataExchange",
+    "Win32_System_IO",
     "Win32_System_LibraryLoader",
     "Win32_System_Memory",
     "Win32_System_Ole",

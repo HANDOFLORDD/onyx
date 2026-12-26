@@ -23,6 +23,7 @@ jobs:
         uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
         with:
           targets: x86_64-pc-windows-msvc
+          components: clippy
 
       - name: Cache Cargo dependencies
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
@@ -40,13 +41,19 @@ jobs:
           $ver = $tag.TrimStart('v')
           "tag=$tag" >> $env:GITHUB_OUTPUT
           "version=$ver" >> $env:GITHUB_OUTPUT
-          Write-Host "Building Onyx $tag (version $ver)"
+          Write-Host "Building RustyNotch $tag (version $ver)"
+
+      - name: Run Clippy & Unit Tests
+        shell: pwsh
+        run: |
+          cargo clippy --all-targets --locked -- -D warnings
+          cargo test --locked
 
       - name: Build release binary
         shell: pwsh
         run: cargo build --release --locked --target x86_64-pc-windows-msvc
 
-      - name: Package portable ZIP & Inno Setup installer
+      - name: Package portable ZIP, standalone EXE & Inno Setup installer
         shell: pwsh
         run: |
           $ver = "${{ steps.meta.outputs.version }}"
@@ -54,7 +61,11 @@ jobs:
           $art = "artifacts"
           New-Item -ItemType Directory -Force -Path $art | Out-Null
 
-          # 1. Portable ZIP
+          # 1. Standalone direct-update executable (used by built-in 1-click self-updater)
+          $exePath = Join-Path $art "RustyNotch-v$ver-x64.exe"
+          Copy-Item $bin $exePath -Force
+
+          # 2. Portable ZIP (keeps Rustyard asset_pattern "Onyx-v*-win64-portable.zip" seamless)
           $stage = Join-Path $art "portable-stage"
           New-Item -ItemType Directory -Force -Path $stage | Out-Null
           Copy-Item $bin $stage
@@ -64,7 +75,7 @@ jobs:
           Compress-Archive -Path (Join-Path $stage "*") -DestinationPath $zipPath -CompressionLevel Optimal -Force
           Remove-Item -Recurse -Force $stage
 
-          # 2. Inno Setup Installer (pre-installed on GitHub windows-latest runner)
+          # 3. Inno Setup Installer (pre-installed on GitHub windows-latest runner)
           $iscc = "C:\Program Files (x86)\Inno Setup 6\ISCC.exe"
           if (-not (Test-Path $iscc)) {
             Write-Error "Inno Setup 6 not found at $iscc"
@@ -73,11 +84,12 @@ jobs:
           & $iscc "/DAppVersion=$ver" "/DBuildRoot=..\target\x86_64-pc-windows-msvc\release" "setup\Onyx.iss"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
-          # 3. SHA256SUMS.txt
-          $setupPath = Join-Path $art "OnyxSetup-v$ver-x64.exe"
+          # 4. SHA256SUMS.txt (also verified automatically by the built-in 1-click self-updater)
+          $setupPath = Join-Path $art "RustyNotchSetup-v$ver-x64.exe"
           $hSetup = (Get-FileHash -Algorithm SHA256 $setupPath).Hash.ToLower()
           $hZip = (Get-FileHash -Algorithm SHA256 $zipPath).Hash.ToLower()
-          $sums = "$hSetup  OnyxSetup-v$ver-x64.exe`n$hZip  Onyx-v$ver-win64-portable.zip`n"
+          $hExe = (Get-FileHash -Algorithm SHA256 $exePath).Hash.ToLower()
+          $sums = "$hSetup  RustyNotchSetup-v$ver-x64.exe`n$hZip  Onyx-v$ver-win64-portable.zip`n$hExe  RustyNotch-v$ver-x64.exe`n"
           [System.IO.File]::WriteAllText((Join-Path $art "SHA256SUMS.txt"), $sums, (New-Object System.Text.UTF8Encoding($false)))
           Get-ChildItem $art
 
@@ -85,8 +97,9 @@ jobs:
         uses: actions/attest-build-provenance@e8998f949152b193b063cb0ec769d69d929409be # v2
         with:
           subject-path: |
-            artifacts/OnyxSetup-v*-x64.exe
+            artifacts/RustyNotchSetup-v*-x64.exe
             artifacts/Onyx-v*-win64-portable.zip
+            artifacts/RustyNotch-v*-x64.exe
             artifacts/SHA256SUMS.txt
 
       - name: Publish GitHub Release
@@ -98,16 +111,27 @@ jobs:
           $tag = "${{ steps.meta.outputs.tag }}"
           $ver = "${{ steps.meta.outputs.version }}"
           $notes = @(
-            "## Onyx $tag — Verified GitHub Actions Build",
+            "## RustyNotch $tag (Beta) — Full Rework & Verified GitHub Actions Build",
+            "",
+            "> **Public Beta:** RustyNotch v5 is a ground-up visual and UX rework currently in **active beta**. We're actively testing, polishing, and shipping improvements — if you find a bug, have a feature idea, or want to contribute, please open an [Issue](https://github.com/HANDOFLORDD/onyx/issues) or Pull Request!",
             "",
             'Built and attested directly from source on GitHub Actions (`x86_64-pc-windows-msvc`).',
             "",
             "### Downloads (Windows 10/11 x64)",
-            "- **Installer (Recommended):** ``OnyxSetup-v$ver-x64.exe`` — per-user install (no admin rights), optional auto-start",
-            "- **Portable:** ``Onyx-v$ver-win64-portable.zip`` — extract anywhere and run ``onyx.exe``",
+            "- **Installer (Recommended):** ``RustyNotchSetup-v$ver-x64.exe`` — per-user install (no admin rights), seamless upgrade from Onyx, optional auto-start",
+            "- **Portable ZIP (Rustyard):** ``Onyx-v$ver-win64-portable.zip`` — extract anywhere and run ``onyx.exe``",
+            "- **Standalone EXE (Direct Self-Update):** ``RustyNotch-v$ver-x64.exe`` — single binary, also used by built-in 1-click Check for Updates",
             "- **Verification:** ``SHA256SUMS.txt`` + GitHub Build Provenance Attestation",
             "",
-            "See [CHANGELOG.md](https://github.com/HANDOFLORDD/onyx/blob/main/CHANGELOG.md) for the full list of changes.",
+            "### Highlights in $tag",
+            "- **New Brand & Icon:** Rebranded from **Onyx** to **RustyNotch** with the sculpted brushed-copper *Chiseled Notch Horizon* icon embedded natively into the Windows executable and tray.",
+            "- **Unified Velvet Glass & Pure OLED:** Replaced mismatched theme presets with one cohesive, borderless dark acrylic design language (plus true `#000000` OLED Stealth), Split Island default pill with 1-click Mic Mute & Caffeine, and smooth animated status notifications.",
+            "- **Quick Controls & Media Studio:** Native DDC/CI + laptop brightness, Wi-Fi/Bluetooth/Night Light controls, wavy media seekbar, optional synced lyrics (`lrclib.net`), 1-click WASAPI output device switcher, and per-app audio mixer.",
+            "- **Smart App Picker & To-Do:** In-notch Installed Apps picker with full-color icons (Brave, Chrome, Steam, Discord, Terminal, etc.) plus clipboard-to-To-Do and manual task entry.",
+            "- **Adaptive High-Refresh Engine:** Automatically adapts to every monitor's native resolution, DPI, and refresh rate (60–360 Hz) at ~15 MB idle RAM and ~0% idle CPU.",
+            "- **1-Click Built-In Updater:** Check for updates straight from *Settings → Behavior* or the tray menu — downloads directly over HTTPS with SHA-256 verification and restarts seamlessly.",
+            "",
+            "See [CHANGELOG.md](https://github.com/HANDOFLORDD/onyx/blob/main/CHANGELOG.md) for the full changelog.",
             "",
             "> **License:** Free & open source under ``GPL-3.0-or-later``. Zero telemetry, zero accounts."
           ) -join "`n"
@@ -115,9 +139,10 @@ jobs:
           [System.IO.File]::WriteAllText($notesPath, $notes, (New-Object System.Text.UTF8Encoding($false)))
 
           gh release create $tag `
-            "artifacts/OnyxSetup-v$ver-x64.exe" `
+            "artifacts/RustyNotchSetup-v$ver-x64.exe" `
             "artifacts/Onyx-v$ver-win64-portable.zip" `
+            "artifacts/RustyNotch-v$ver-x64.exe" `
             "artifacts/SHA256SUMS.txt" `
-            --title "Onyx $tag" `
+            --title "RustyNotch $tag (Beta)" `
             --notes-file $notesPath `
             --latest

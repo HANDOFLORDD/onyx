@@ -1,6 +1,19 @@
 # Changelog
 
-All notable changes to **Onyx** are documented here.
+All notable changes to **RustyNotch** *(formerly Onyx)* are documented here.
+
+## [5.0.0] — 2026-12-27 *(Public Beta)*
+
+### Rebrand, New Icon & Full Unified Velvet Rework
+- **Welcome to RustyNotch:** Rebranded from Onyx to **RustyNotch** with the sculpted brushed-copper *Chiseled Notch Horizon* icon natively embedded into `onyx.exe` (`build.rs` Win32 `.res` compiler) and the Windows system tray, plus automatic one-time migration of settings, clipboard vault, focus stats, and cached club crests from `%APPDATA%\Onyx` → `%APPDATA%\RustyNotch`.
+- **Unified Velvet Glass & Pure OLED Surfaces:** Replaced fragmented theme presets with one refined, borderless frosted-dark Velvet Glass architecture alongside Pure `#000000` OLED Stealth — paired with 5 harmonious accent colors, 5 shell geometries, and 3 responsive scales.
+- **Split Island Default Pill:** Split Island is now the default collapsed experience — time/media in the main pill with a crisp right-side companion wing for 1-click **Mic Mute** and **Caffeine** (Keep Awake), plus smooth full-pill animated status notifications with zero overlap.
+- **Quick Controls Studio:** Added dedicated Quick Controls tab with native hardware monitor brightness (laptop LCD IOCTL + desktop DDC/CI), Wi-Fi SSID & toggle, Bluetooth toggle, Windows Night Light, and 1-click system controls.
+- **Media Studio Overhaul:** Wavy media seekbar, optional synced lyrics (`lrclib.net`), 1-click WASAPI audio output switcher, and crisp per-app audio mixer with modern System Sounds vector icon.
+- **Smart Installed Apps Picker & Manual To-Do:** In-notch searchable Installed Apps picker with real full-color Windows app icons (Brave, Chrome, Steam, Discord, Terminal, etc.) for System quick-launch slots, plus direct manual task typing alongside `+ Save Clip` in the To-Do tab.
+- **Multi-Monitor Adaptive Refresh & DPI:** Dynamically adapts layout, scaling, and DWM VSync cadence to any monitor's native resolution, DPI, and refresh rate (60–360 Hz).
+- **1-Click Built-In Direct Self-Updater:** Check and install future GitHub Releases straight from **Settings → Behavior** or the right-click menu — strictly HTTPS + GitHub host allowlist, pure-Rust SHA-256 verification against `SHA256SUMS.txt`, atomic in-place Windows swap, and race-free relaunch.
+- **Non-Intrusive Local Star Reminder:** Strictly local, zero-telemetry copper-accented pill prompt after 60s of calm active use (repeating gently every 4–5 hours until starred, never during gaming or active interactions).
 
 ## [4.4.0] — 2026-12-26
 

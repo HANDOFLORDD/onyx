@@ -1,6 +1,9 @@
+#![allow(clippy::too_many_arguments)]
+
 use crate::config::NotchScale;
 use crate::icons::IconBuffer;
 use crate::sport::SportLogoAsset;
+use crate::svg_icons::SvgIcon;
 use crate::theme::Rgba;
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -27,8 +30,9 @@ use windows::Win32::Graphics::Direct2D::Common::{
 };
 use windows::Win32::Graphics::Direct2D::{
     D2D1CreateFactory, ID2D1Bitmap, ID2D1Bitmap1, ID2D1BitmapBrush, ID2D1Device,
-    ID2D1DeviceContext, ID2D1Factory, ID2D1Factory1, ID2D1Geometry, ID2D1PathGeometry,
-    ID2D1RenderTarget, ID2D1SolidColorBrush, ID2D1StrokeStyle, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE,
+    ID2D1DeviceContext, ID2D1DeviceContext5, ID2D1Factory, ID2D1Factory1, ID2D1Geometry,
+    ID2D1PathGeometry, ID2D1RenderTarget, ID2D1SolidColorBrush, ID2D1StrokeStyle,
+    ID2D1SvgDocument, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE,
     D2D1_BITMAP_BRUSH_PROPERTIES, D2D1_BITMAP_INTERPOLATION_MODE_LINEAR,
     D2D1_BITMAP_OPTIONS_CANNOT_DRAW, D2D1_BITMAP_OPTIONS_TARGET, D2D1_BITMAP_PROPERTIES,
     D2D1_BITMAP_PROPERTIES1, D2D1_CAP_STYLE_ROUND, D2D1_DEBUG_LEVEL_NONE,
@@ -83,6 +87,7 @@ use windows::Win32::System::WinRT::Graphics::Direct2D::{
 use windows::Win32::System::WinRT::{
     CreateDispatcherQueueController, DispatcherQueueOptions, DQTAT_COM_NONE, DQTYPE_THREAD_CURRENT,
 };
+use windows::Win32::UI::Shell::SHCreateMemStream;
 
 // Direct2D GaussianBlur CLSID {1feb6d69-2fe6-4ac9-8c58-1d7f93e7a6a5}
 pub(crate) const CLSID_D2D1_GAUSSIAN_BLUR: GUID = GUID::from_u128(0x1feb6d69_2fe6_4ac9_8c58_1d7f93e7a6a5);
@@ -684,6 +689,7 @@ impl FontAtlas {
     }
 }
 
+#[allow(dead_code)]
 pub struct GpuSportLogo {
     pub hero: ID2D1Bitmap,
     pub mini: ID2D1Bitmap,
@@ -723,18 +729,27 @@ struct GpuBackend {
     art_mini_size_px: (u32, u32),
     art_version: u64,
 
-    // Dual-mip club crests (128x128 hero + 24x24 mini + luminance), up to 112 crests cleanly!
+    // Dual-mip club crests (128x128 hero + 24x24 mini + luminance), up to 128 crests cleanly!
     logo_bitmaps: HashMap<String, GpuSportLogo>,
     logos_version: u64,
 
     app_icon_bitmaps: HashMap<String, ID2D1Bitmap>,
+    app_icon_revs: HashMap<String, u64>,
     app_icons_version: u64,
     media_source_icon_key: String,
     media_source_icon_bmp: Option<ID2D1Bitmap>,
+    svg_cache: RefCell<HashMap<(u8, u32), ID2D1SvgDocument>>,
 
     _width_px: u32,
     _height_px: u32,
     dpi: f32,
+}
+
+/// Exact shared DIP-to-physical-pixel rounding used identically by the Win32 HWND,
+/// DirectComposition visuals, and DXGI swapchain so every monitor (100%-250% DPI) renders 1:1 native sharp.
+pub fn dip_to_phys_px(dip: f32, dpi: f32) -> u32 {
+    let scale = (dpi / 96.0).max(1.0);
+    (dip * scale).round().max(1.0) as u32
 }
 
 pub struct GpuCompositor {
@@ -785,9 +800,8 @@ impl GpuCompositor {
         if self.backend.is_some() {
             return Ok(());
         }
-        let scale = (self.dpi / 96.0).max(1.0);
-        let width_px = ((self.canvas_w_dip * scale).round() as u32).max(64);
-        let height_px = ((self.canvas_h_dip * scale).round() as u32).max(32);
+        let width_px = dip_to_phys_px(self.canvas_w_dip, self.dpi).max(64);
+        let height_px = dip_to_phys_px(self.canvas_h_dip, self.dpi).max(32);
 
         let compositor = match &self.compositor {
             Some(c) => c.clone(),
@@ -977,9 +991,11 @@ impl GpuCompositor {
                 logo_bitmaps: HashMap::new(),
                 logos_version: 0,
                 app_icon_bitmaps: HashMap::new(),
+                app_icon_revs: HashMap::new(),
                 app_icons_version: 0,
                 media_source_icon_key: String::new(),
                 media_source_icon_bmp: None,
+                svg_cache: RefCell::new(HashMap::new()),
                 _width_px: width_px,
                 _height_px: height_px,
                 dpi: self.dpi,
@@ -1275,28 +1291,56 @@ impl GpuCompositor {
     }
 
     /// Upload extracted native Windows app & shell icons to GPU bitmaps only when `icons_version` advances.
+    /// Priority icons (`dock_slot_*`, `shelf:*`, audio mixer apps) ALWAYS upload & update first with ZERO cap,
+    /// so large installed-app picker lists can never crowd out pinned quick-launch shortcuts.
     pub fn sync_app_icons(
         &mut self,
         icons_version: u64,
         icons: &HashMap<String, IconBuffer>,
+        icon_revs: &HashMap<String, u64>,
     ) {
         let Some(ref mut b) = self.backend else { return };
         if b.app_icons_version == icons_version {
             return;
         }
         b.app_icons_version = icons_version;
-        if b.app_icon_bitmaps.len() > 96 {
-            b.app_icon_bitmaps.retain(|k, _| icons.contains_key(k));
-        }
+
+        // Drop cleared or removed keys immediately
+        b.app_icon_bitmaps.retain(|k, _| icons.contains_key(k));
+        b.app_icon_revs.retain(|k, _| icons.contains_key(k));
+
+        // Pass 1: Priority icons (pinned dock shortcuts, shelf files, audio mixer apps) — NEVER capped!
         for (key, buf) in icons {
-            if b.app_icon_bitmaps.contains_key(key) {
+            if key.starts_with("picker_app_") {
                 continue;
             }
-            if b.app_icon_bitmaps.len() >= 112 {
+            let want_rev = icon_revs.get(key).copied().unwrap_or(1);
+            let have_rev = b.app_icon_revs.get(key).copied().unwrap_or(0);
+            if b.app_icon_bitmaps.contains_key(key) && have_rev == want_rev {
+                continue;
+            }
+            if let Some((bmp, _, _)) = Self::upload_bitmap(&b.d2d_ctx, buf) {
+                b.app_icon_bitmaps.insert(key.clone(), bmp);
+                b.app_icon_revs.insert(key.clone(), want_rev);
+            }
+        }
+
+        // Pass 2: Installed-app picker catalog icons (up to 320 cached 48x48 bitmaps)
+        for (key, buf) in icons {
+            if !key.starts_with("picker_app_") {
+                continue;
+            }
+            let want_rev = icon_revs.get(key).copied().unwrap_or(1);
+            let have_rev = b.app_icon_revs.get(key).copied().unwrap_or(0);
+            if b.app_icon_bitmaps.contains_key(key) && have_rev == want_rev {
+                continue;
+            }
+            if b.app_icon_bitmaps.len() >= 320 {
                 break;
             }
             if let Some((bmp, _, _)) = Self::upload_bitmap(&b.d2d_ctx, buf) {
                 b.app_icon_bitmaps.insert(key.clone(), bmp);
+                b.app_icon_revs.insert(key.clone(), want_rev);
             }
         }
     }
@@ -1305,11 +1349,10 @@ impl GpuCompositor {
     where
         F: FnOnce(&mut DrawCanvas<'_>),
     {
-        if self.backend.is_none() {
-            if self.ensure_gpu().is_err() {
+        if self.backend.is_none()
+            && self.ensure_gpu().is_err() {
                 return false;
             }
-        }
         let Some(ref mut b) = self.backend else {
             return false;
         };
@@ -1338,6 +1381,7 @@ impl GpuCompositor {
                 app_icon_bitmaps: &b.app_icon_bitmaps,
                 media_source_icon_key: &b.media_source_icon_key,
                 media_source_icon_bmp: b.media_source_icon_bmp.as_ref(),
+                svg_cache: &b.svg_cache,
                 dpi_scale: (b.dpi / 96.0).max(1.0),
                 is_morphing,
             };
@@ -1370,10 +1414,12 @@ pub struct DrawCanvas<'a> {
     pub app_icon_bitmaps: &'a HashMap<String, ID2D1Bitmap>,
     pub media_source_icon_key: &'a str,
     pub media_source_icon_bmp: Option<&'a ID2D1Bitmap>,
+    pub svg_cache: &'a RefCell<HashMap<(u8, u32), ID2D1SvgDocument>>,
     pub dpi_scale: f32,
     pub is_morphing: bool,
 }
 
+#[allow(dead_code)]
 impl<'a> DrawCanvas<'a> {
     #[inline]
     fn snap_px(&self, v: f32) -> f32 {
@@ -2392,6 +2438,12 @@ impl<'a> DrawCanvas<'a> {
             let sx = self.snap_px(x);
             let sy = self.snap_px(y);
             let ss = self.snap_px(size).max(1.0);
+            if gpu.avg_lum < 56 {
+                // Soft luminous halo behind very dark crests (e.g., Juventus, Spurs, Newcastle) on OLED/Velvet
+                let cx = sx + ss * 0.5;
+                let cy = sy + ss * 0.5;
+                self.fill_circle(cx, cy, ss * 0.54, Rgba::hex(0xFFFFFF, 0.14 * alpha));
+            }
             let dst = D2D_RECT_F {
                 left: sx,
                 top: sy,
@@ -2741,6 +2793,211 @@ impl<'a> DrawCanvas<'a> {
     #[allow(dead_code)]
     pub fn size_dip(&self) -> D2D_SIZE_F {
         unsafe { self.ctx.GetSize() }
+    }
+
+    /// Renders a crisp GPU-cached 24x24 Lucide-style SVG icon centered at `(cx, cy)` with size `size` DIPs.
+    pub fn draw_svg_icon(&self, icon: SvgIcon, cx: f32, cy: f32, size: f32, color: Rgba) {
+        if color.a <= 0.004 || size <= 1.0 {
+            return;
+        }
+        let Ok(ctx5) = self.ctx.cast::<ID2D1DeviceContext5>() else {
+            return;
+        };
+        let r = (color.r.clamp(0.0, 1.0) * 255.0).round() as u32;
+        let g = (color.g.clamp(0.0, 1.0) * 255.0).round() as u32;
+        let b = (color.b.clamp(0.0, 1.0) * 255.0).round() as u32;
+        let a_q = (color.a.clamp(0.0, 1.0) * 32.0).round() as u32;
+        let col_key = (r << 24) | (g << 16) | (b << 8) | a_q;
+        let key = (icon as u8, col_key);
+
+        let doc = {
+            let mut cache = self.svg_cache.borrow_mut();
+            if let Some(d) = cache.get(&key) {
+                Some(d.clone())
+            } else {
+                if cache.len() > 512 {
+                    cache.clear();
+                }
+                let hex = format!("#{r:02X}{g:02X}{b:02X}");
+                let svg_str = icon.build_svg(&hex, a_q as f32 / 32.0);
+                let bytes = svg_str.as_bytes();
+                let created = unsafe {
+                    SHCreateMemStream(Some(bytes)).and_then(|stream| {
+                        ctx5.CreateSvgDocument(
+                            &stream,
+                            D2D_SIZE_F {
+                                width: 24.0,
+                                height: 24.0,
+                            },
+                        )
+                        .ok()
+                    })
+                };
+                if let Some(ref d) = created {
+                    cache.insert(key, d.clone());
+                }
+                created
+            }
+        };
+
+        let Some(doc) = doc else {
+            return;
+        };
+
+        let x = self.snap_px(cx - size * 0.5);
+        let y = self.snap_px(cy - size * 0.5);
+        let sc = size / 24.0;
+        unsafe {
+            let mut prev = Matrix3x2::default();
+            self.ctx.GetTransform(&mut prev);
+            let local = Matrix3x2 {
+                M11: sc,
+                M12: 0.0,
+                M21: 0.0,
+                M22: sc,
+                M31: x,
+                M32: y,
+            };
+            // Combine local * prev (column-vector row-major Direct2D order: local first, then prev)
+            let combined = Matrix3x2 {
+                M11: local.M11 * prev.M11 + local.M12 * prev.M21,
+                M12: local.M11 * prev.M12 + local.M12 * prev.M22,
+                M21: local.M21 * prev.M11 + local.M22 * prev.M21,
+                M22: local.M21 * prev.M12 + local.M22 * prev.M22,
+                M31: local.M31 * prev.M11 + local.M32 * prev.M21 + prev.M31,
+                M32: local.M31 * prev.M12 + local.M32 * prev.M22 + prev.M32,
+            };
+            self.ctx.SetTransform(&combined);
+            ctx5.DrawSvgDocument(&doc);
+            self.ctx.SetTransform(&prev);
+        }
+    }
+
+    /// PixelPerch-inspired plush horizontal slider: crisp rounded track + vibrant accent fill + pure-white circular thumb.
+    pub fn draw_velvet_slider(
+        &self,
+        x: f32,
+        cy: f32,
+        w: f32,
+        frac: f32,
+        accent: Rgba,
+        track: Rgba,
+        hovered: bool,
+        alpha: f32,
+    ) {
+        if w <= 8.0 || alpha <= 0.005 {
+            return;
+        }
+        let f = frac.clamp(0.0, 1.0);
+        let th = 4.5_f32;
+        let ty = cy - th * 0.5;
+        let tr = th * 0.5;
+        self.fill_rr(x, ty, w, th, tr, track.fade(alpha));
+
+        let fill_w = (w * f).max(0.0);
+        if fill_w > 1.0 {
+            self.fill_rr(x, ty, fill_w.max(th), th, tr, accent.fade(alpha));
+        }
+
+        let kr = if hovered { 7.6 } else { 6.8 };
+        let kx = (x + fill_w).clamp(x + kr * 0.65, x + w - kr * 0.65);
+        // Soft drop shadow behind crisp pure-white circular thumb
+        self.fill_circle(kx, cy + 1.1, kr + 0.6, Rgba::hex(0x000000, 0.28 * alpha));
+        self.fill_circle(kx, cy, kr, Rgba::hex(0xFFFFFF, 0.98 * alpha));
+    }
+
+    /// Signature animated squiggly/wavy media seekbar (Material 3 / PixelPerch style):
+    /// animated sine wave for played region, crisp vertical white thumb pill, clean straight track for unplayed region.
+    pub fn draw_wavy_seekbar(
+        &self,
+        x: f32,
+        cy: f32,
+        w: f32,
+        frac: f32,
+        phase: f32,
+        wave_amp: f32,
+        accent: Rgba,
+        track: Rgba,
+        hovered: bool,
+        alpha: f32,
+    ) {
+        if w <= 16.0 || alpha <= 0.005 {
+            return;
+        }
+        let f = frac.clamp(0.0, 1.0);
+        let thumb_x = x + w * f;
+        let gap = 5.5_f32;
+
+        // 1. Unplayed straight track (right of thumb)
+        let right_x0 = (thumb_x + gap).min(x + w);
+        let right_w = (x + w - right_x0).max(0.0);
+        if right_w > 2.0 {
+            self.fill_rr(right_x0, cy - 1.4, right_w, 2.8, 1.4, track.fade(alpha));
+        }
+
+        // 2. Played region: smooth sine wave when playing (or flat bar when paused)
+        let left_end = (thumb_x - gap).max(x);
+        let left_w = (left_end - x).max(0.0);
+        if left_w > 2.0 {
+            let amp = wave_amp.clamp(0.0, 3.6);
+            if amp <= 0.15 {
+                self.fill_rr(x, cy - 1.4, left_w, 2.8, 1.4, accent.fade(alpha));
+            } else {
+                unsafe {
+                    if let Ok(path) = self.factory.CreatePathGeometry() {
+                        if let Ok(sink) = path.Open() {
+                            let step = 2.0_f32;
+                            let steps = ((left_w / step).ceil() as usize).clamp(2, 320);
+                            let wavelength = 17.5_f32;
+                            let k = std::f32::consts::TAU / wavelength;
+                            for i in 0..=steps {
+                                let t = i as f32 / steps as f32;
+                                let px = x + t * left_w;
+                                // Gentle taper at the exact endpoints so caps meet cleanly
+                                let edge_fade = ((px - x) / 6.0).min((left_end - px) / 6.0).clamp(0.0, 1.0);
+                                let py = cy + (px * k - phase).sin() * amp * edge_fade;
+                                let pt = D2D_POINT_2F { x: px, y: py };
+                                if i == 0 {
+                                    sink.BeginFigure(pt, D2D1_FIGURE_BEGIN_HOLLOW);
+                                } else {
+                                    sink.AddLine(pt);
+                                }
+                            }
+                            sink.EndFigure(D2D1_FIGURE_END_OPEN);
+                            if sink.Close().is_ok() {
+                                self.brush.SetColor(&accent.fade(alpha).to_d2d());
+                                self.ctx.DrawGeometry(
+                                    &path,
+                                    self.brush,
+                                    2.7,
+                                    self.round_stroke,
+                                );
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // 3. Crisp vertical pure-white thumb pill
+        let tw = if hovered { 4.2 } else { 3.4 };
+        let th = if hovered { 16.5 } else { 14.5 };
+        self.fill_rr(
+            thumb_x - tw * 0.5,
+            cy - th * 0.5 + 0.8,
+            tw,
+            th,
+            tw * 0.5,
+            Rgba::hex(0x000000, 0.28 * alpha),
+        );
+        self.fill_rr(
+            thumb_x - tw * 0.5,
+            cy - th * 0.5,
+            tw,
+            th,
+            tw * 0.5,
+            Rgba::hex(0xFFFFFF, 0.98 * alpha),
+        );
     }
 }
 

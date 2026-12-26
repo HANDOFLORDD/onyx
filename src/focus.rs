@@ -76,6 +76,7 @@ impl SavedSlot {
 }
 
 /// Snapshot of whichever timer slot should drive the collapsed pill (prefers actively running slot!).
+#[allow(dead_code)]
 #[derive(Clone, Copy, Debug)]
 pub struct PillTimerView {
     pub is_break: bool,
@@ -129,12 +130,14 @@ pub struct FocusEngine {
     history: Vec<FocusSessionRecord>,
 }
 
+#[allow(dead_code)]
 impl FocusEngine {
     /// Offline deterministic fixture for headless `--snapshot` visual rendering.
     pub fn mock_for_snapshot() -> Self {
         let today = Local::now().date_naive();
         let mut history = Vec::new();
-        let days: [(i64, &[(u32, &str, &str)]); 7] = [
+        type MockDayEntry<'a> = (u32, &'a str, &'a str);
+        let days: [(i64, &[MockDayEntry<'_>]); 7] = [
             (6, &[(45, "Deep Work", "10:15"), (25, "Code", "15:40")]),
             (5, &[(60, "Code", "11:00"), (45, "Study", "16:20")]),
             (4, &[(25, "Read", "09:50")]),

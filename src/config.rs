@@ -4,33 +4,34 @@ use std::path::PathBuf;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
 pub enum ThemeId {
-    #[serde(alias = "TitaniumCeramic")]
-    ObsidianOled,
-    LiquidGlass,
-    GraphiteVelvet,
+    /// Unified Velvet Frosted Dark surface (default — soft dark acrylic over live GPU backdrop)
+    #[serde(alias = "LiquidGlass", alias = "GraphiteVelvet")]
+    Velvet,
+    /// Pure `#000000` OLED Black surface (same unified Velvet design language, true-black shell for OLEDs)
+    #[serde(alias = "ObsidianOled", alias = "TitaniumCeramic")]
+    Oled,
 }
 
 impl ThemeId {
-    pub const ALL: [ThemeId; 3] = [
-        ThemeId::ObsidianOled,
-        ThemeId::LiquidGlass,
-        ThemeId::GraphiteVelvet,
-    ];
+    pub const ALL: [ThemeId; 2] = [ThemeId::Velvet, ThemeId::Oled];
 
     pub fn name(self) -> &'static str {
         match self {
-            ThemeId::ObsidianOled => "Obsidian",
-            ThemeId::LiquidGlass => "Liquid Glass",
-            ThemeId::GraphiteVelvet => "Graphite",
+            ThemeId::Velvet => "Velvet Glass",
+            ThemeId::Oled => "Pure OLED",
         }
     }
 
     pub fn subtitle(self) -> &'static str {
         match self {
-            ThemeId::ObsidianOled => "Pure OLED Stealth",
-            ThemeId::LiquidGlass => "Optical Frost Glass",
-            ThemeId::GraphiteVelvet => "Cockpit Blade",
+            ThemeId::Velvet => "Frosted Dark Acrylic",
+            ThemeId::Oled => "True #000000 Stealth",
         }
+    }
+
+    #[allow(dead_code)]
+    pub fn is_oled(self) -> bool {
+        matches!(self, ThemeId::Oled)
     }
 }
 
@@ -183,6 +184,7 @@ impl CardStyle {
             Self::Sharp => "Crisp Square",
         }
     }
+    #[allow(dead_code)]
     pub fn radius(self) -> f32 {
         match self {
             Self::Rounded => 13.0,
@@ -191,6 +193,7 @@ impl CardStyle {
         }
     }
 
+    #[allow(dead_code)]
     pub fn control_radius(self, height: f32) -> f32 {
         match self {
             Self::Rounded => (height * 0.5).min(14.0),
@@ -199,6 +202,7 @@ impl CardStyle {
         }
     }
 
+    #[allow(dead_code)]
     pub fn tile_radius(self) -> f32 {
         match self {
             Self::Rounded => 11.0,
@@ -207,6 +211,7 @@ impl CardStyle {
         }
     }
 
+    #[allow(dead_code)]
     pub fn art_radius(self) -> f32 {
         match self {
             Self::Rounded => 10.0,
@@ -239,6 +244,7 @@ impl NotchScale {
             Self::Wide => "Spacious",
         }
     }
+    #[allow(dead_code)]
     pub fn density_subtitle(self) -> &'static str {
         match self {
             Self::Compact => "Glance",
@@ -271,41 +277,45 @@ impl NotchScale {
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
 pub enum AccentId {
-    Silver,
-    Emerald,
+    Cyan,
     IceBlue,
+    Emerald,
     #[serde(alias = "RoyalGold")]
     Amber,
     Crimson,
+    Silver,
 }
 
 impl AccentId {
-    pub const ALL: [AccentId; 5] = [
-        AccentId::Silver,
-        AccentId::Emerald,
+    pub const ALL: [AccentId; 6] = [
+        AccentId::Cyan,
         AccentId::IceBlue,
+        AccentId::Emerald,
         AccentId::Amber,
         AccentId::Crimson,
+        AccentId::Silver,
     ];
 
     pub fn name(self) -> &'static str {
         match self {
-            AccentId::Silver => "Silver",
-            AccentId::Emerald => "Emerald",
+            AccentId::Cyan => "Cyan",
             AccentId::IceBlue => "Ice",
+            AccentId::Emerald => "Emerald",
             AccentId::Amber => "Amber",
             AccentId::Crimson => "Crimson",
+            AccentId::Silver => "Silver",
         }
     }
 
     #[allow(dead_code)]
     pub fn rgb(self) -> (f32, f32, f32) {
         match self {
-            AccentId::Silver => (0.91, 0.93, 0.96),
-            AccentId::Emerald => (0.16, 0.84, 0.56),
+            AccentId::Cyan => (0.12, 0.90, 0.94),
             AccentId::IceBlue => (0.28, 0.68, 0.99),
+            AccentId::Emerald => (0.16, 0.84, 0.56),
             AccentId::Amber => (0.97, 0.62, 0.16),
             AccentId::Crimson => (0.93, 0.24, 0.31),
+            AccentId::Silver => (0.91, 0.93, 0.96),
         }
     }
 }
@@ -351,37 +361,40 @@ impl IdleStyle {
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
 pub enum TabId {
     Media,
-    Shelf,
+    Controls,
     Focus,
-    Sport,
     System,
+    Shelf,
     Clipboard,
     Notes,
+    Sport,
     Settings,
 }
 
 impl TabId {
-    pub const FEATURE_TABS: [TabId; 7] = [
+    pub const FEATURE_TABS: [TabId; 8] = [
         TabId::Media,
-        TabId::Shelf,
+        TabId::Controls,
         TabId::Focus,
-        TabId::Sport,
         TabId::System,
+        TabId::Shelf,
         TabId::Clipboard,
         TabId::Notes,
+        TabId::Sport,
     ];
 
     #[allow(dead_code)]
     pub fn label(self) -> &'static str {
         match self {
             TabId::Media => "Media",
-            TabId::Shelf => "Shelf",
+            TabId::Controls => "Controls",
             TabId::Focus => "Focus",
-            TabId::Sport => "Sport",
             TabId::System => "System",
+            TabId::Shelf => "Shelf",
             TabId::Clipboard => "Clips",
-            TabId::Notes => "Notes",
-            TabId::Settings => "Style",
+            TabId::Notes => "To-Do",
+            TabId::Sport => "Sport",
+            TabId::Settings => "Settings",
         }
     }
 }
@@ -426,6 +439,8 @@ fn default_quick_apps() -> Vec<QuickAppSlot> {
         },
         QuickAppSlot::default(),
         QuickAppSlot::default(),
+        QuickAppSlot::default(),
+        QuickAppSlot::default(),
     ]
 }
 
@@ -455,6 +470,8 @@ pub struct OnyxConfig {
 
     // Modular feature tab toggles + user-customizable tab order
     pub tab_media: bool,
+    #[serde(default = "default_true")]
+    pub tab_controls: bool,
     pub tab_shelf: bool,
     pub tab_focus: bool,
     pub tab_sport: bool,
@@ -470,6 +487,10 @@ pub struct OnyxConfig {
     pub show_live_score_pill: bool,
     pub show_matchday_countdown_pill: bool,
     pub oled_pixel_shift: bool,
+    #[serde(default = "default_true")]
+    pub show_lyrics: bool,
+    #[serde(default)]
+    pub sync_windows_accent: bool,
 
     // Sport (Multi-Sport: Football, NBA, NFL, NHL, MLB) settings
     pub sport_configured: bool,
@@ -494,6 +515,12 @@ pub struct OnyxConfig {
     pub focus_pill_liquid_bar: bool, // true = draining color notch bar; false = numeric countdown
     #[serde(default = "default_true")]
     pub focus_chime_enabled: bool,
+
+    // Strictly local, zero-telemetry GitHub Star reminder state
+    #[serde(default)]
+    pub star_prompt_starred: bool,
+    #[serde(default)]
+    pub star_prompt_next_at_unix: u64,
 }
 
 fn default_focus_daily_goal_mins() -> u32 {
@@ -511,12 +538,12 @@ fn default_tab_order() -> Vec<TabId> {
 impl Default for OnyxConfig {
     fn default() -> Self {
         Self {
-            theme: ThemeId::ObsidianOled,
-            corner_style: CornerStyle::Pill,
+            theme: ThemeId::Velvet,
+            corner_style: CornerStyle::SplitDual,
             card_style: CardStyle::Rounded,
             scale: NotchScale::Standard,
-            accent: AccentId::Silver,
-            border_level: 1,
+            accent: AccentId::Cyan,
+            border_level: 0,
             idle_style: IdleStyle::Smart,
             split_wing_mode: SplitWingMode::SmartAuto,
             use_24h_clock: false,
@@ -524,6 +551,7 @@ impl Default for OnyxConfig {
             top_margin_px: 6,
 
             tab_media: true,
+            tab_controls: true,
             tab_shelf: true,
             tab_focus: true,
             tab_sport: true,
@@ -537,6 +565,8 @@ impl Default for OnyxConfig {
             show_live_score_pill: true,
             show_matchday_countdown_pill: true,
             oled_pixel_shift: true,
+            show_lyrics: true,
+            sync_windows_accent: false,
 
             sport_configured: false,
             sport_slug: default_sport_slug(),
@@ -551,8 +581,45 @@ impl Default for OnyxConfig {
             focus_daily_goal_mins: default_focus_daily_goal_mins(),
             focus_pill_liquid_bar: true,
             focus_chime_enabled: true,
+            star_prompt_starred: false,
+            star_prompt_next_at_unix: 0,
         }
     }
+}
+
+/// Returns current Unix timestamp in whole seconds (0 if system clock predates epoch).
+pub fn current_unix_secs() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0)
+}
+
+/// Computes the next eligible Unix timestamp for the GitHub Star reminder, randomized
+/// uniformly between 4 hours (`14_400s`) and 5 hours (`18_000s`) from `now_unix`.
+pub fn next_star_prompt_unix(now_unix: u64, entropy_seed: u64) -> u64 {
+    const MIN_COOLDOWN_SECS: u64 = 4 * 3600;
+    const SPAN_SECS: u64 = 3600 + 1; // 14_400..=18_000 inclusive
+    // SplitMix64 mixing so consecutive timestamps/PIDs spread uniformly across the hour
+    let mut z = entropy_seed.wrapping_add(0x9E37_79B9_7F4A_7C15);
+    z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+    z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+    z ^= z >> 31;
+    now_unix.saturating_add(MIN_COOLDOWN_SECS + (z % SPAN_SECS))
+}
+
+/// Returns true only when the user has not starred yet, at least 60 seconds of calm active
+/// non-gaming usage have elapsed in the current cycle, and any 4–5h wall-clock cooldown has passed.
+pub fn is_star_prompt_due(
+    starred: bool,
+    next_at_unix: u64,
+    now_unix: u64,
+    active_cycle_secs: f32,
+) -> bool {
+    if starred || active_cycle_secs < 60.0 {
+        return false;
+    }
+    next_at_unix == 0 || now_unix >= next_at_unix
 }
 
 impl OnyxConfig {
@@ -560,7 +627,35 @@ impl OnyxConfig {
         let base = std::env::var_os("APPDATA")
             .map(PathBuf::from)
             .unwrap_or_else(|| PathBuf::from("."));
-        let dir = base.join("Onyx");
+        let dir = base.join("RustyNotch");
+        let legacy = base.join("Onyx");
+        if !dir.join("config.json").exists() && legacy.join("config.json").exists() {
+            let _ = fs::create_dir_all(&dir);
+            for fname in ["config.json", "vault.json", "focus_stats.json"] {
+                let src = legacy.join(fname);
+                let dst = dir.join(fname);
+                if src.exists() && !dst.exists() {
+                    let _ = fs::copy(&src, &dst);
+                }
+            }
+            let legacy_logos = legacy.join("cache").join("logos_v2");
+            let new_logos = dir.join("cache").join("logos_v2");
+            if legacy_logos.is_dir() && fs::create_dir_all(&new_logos).is_ok() {
+                if let Ok(rd) = fs::read_dir(&legacy_logos) {
+                    for entry in rd.flatten() {
+                        let p = entry.path();
+                        if p.is_file() {
+                            if let Some(name) = p.file_name() {
+                                let dst = new_logos.join(name);
+                                if !dst.exists() {
+                                    let _ = fs::copy(&p, &dst);
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
         let _ = fs::create_dir_all(&dir);
         dir
     }
@@ -585,6 +680,16 @@ impl OnyxConfig {
                 }
                 if cfg.sport_league.trim().is_empty() {
                     cfg.sport_league = default_sport_league();
+                }
+                // Place new Controls tab right after Media for upgraded v4 configs
+                if !cfg.tab_order.contains(&TabId::Controls) {
+                    let pos = cfg
+                        .tab_order
+                        .iter()
+                        .position(|&t| t == TabId::Media)
+                        .map(|i| i + 1)
+                        .unwrap_or(0);
+                    cfg.tab_order.insert(pos.min(cfg.tab_order.len()), TabId::Controls);
                 }
                 cfg.normalize_quick_apps();
                 cfg.normalize_tab_order();
@@ -725,6 +830,7 @@ impl OnyxConfig {
     pub fn is_tab_enabled(&self, tab: TabId) -> bool {
         match tab {
             TabId::Media => self.tab_media,
+            TabId::Controls => self.tab_controls,
             TabId::Shelf => self.tab_shelf,
             TabId::Focus => self.tab_focus,
             TabId::Sport => self.tab_sport,
@@ -742,6 +848,7 @@ impl OnyxConfig {
         }
         match tab {
             TabId::Media => self.tab_media = !self.tab_media,
+            TabId::Controls => self.tab_controls = !self.tab_controls,
             TabId::Shelf => self.tab_shelf = !self.tab_shelf,
             TabId::Focus => self.tab_focus = !self.tab_focus,
             TabId::Sport => self.tab_sport = !self.tab_sport,
@@ -750,5 +857,40 @@ impl OnyxConfig {
             TabId::Notes => self.tab_notes = !self.tab_notes,
             TabId::Settings => {}
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{is_star_prompt_due, next_star_prompt_unix};
+
+    #[test]
+    fn star_prompt_first_run_waits_60s_then_repeats_every_4_to_5_hours() {
+        let t0 = 1_800_000_000u64;
+        // First run ever: wait 60s of active non-gaming use
+        assert!(!is_star_prompt_due(false, 0, t0, 59.5));
+        assert!(is_star_prompt_due(false, 0, t0, 60.0));
+
+        // Next schedule must always fall within [4h, 5h] and vary across seeds
+        let mut distinct = std::collections::HashSet::new();
+        for seed in 0..40u64 {
+            let next = next_star_prompt_unix(t0, seed);
+            let delta = next - t0;
+            assert!((14_400..=18_000).contains(&delta), "delta out of 4-5h range: {delta}");
+            distinct.insert(delta);
+        }
+        assert!(distinct.len() > 20, "cooldown should randomize across 4-5h window");
+
+        // After showing: persists across app restart (e.g. 2h later) -> stays quiet!
+        let next = next_star_prompt_unix(t0, 42);
+        assert!(!is_star_prompt_due(false, next, t0 + 7200, 300.0));
+
+        // After PC reboot 6h later: waits 60s calm warmup, then eligible
+        assert!(!is_star_prompt_due(false, next, t0 + 21_600, 25.0));
+        assert!(is_star_prompt_due(false, next, t0 + 21_600, 60.0));
+
+        // Once user clicks Star on GitHub: never prompts again!
+        assert!(!is_star_prompt_due(true, 0, t0 + 99_999, 600.0));
+        assert!(!is_star_prompt_due(true, next, t0 + 99_999, 600.0));
     }
 }

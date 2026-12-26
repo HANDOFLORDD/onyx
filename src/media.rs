@@ -152,6 +152,7 @@ impl MediaSnapshot {
         base.clamp(0.0, self.duration_secs)
     }
 
+    #[allow(dead_code)]
     pub fn progress_fraction(&self) -> f32 {
         if self.is_live_stream || self.duration_secs <= 0.5 {
             return 0.0;
@@ -748,7 +749,7 @@ pub fn spawn_media_worker(
                         active_raw_ptrs.insert(raw_ptr);
 
                         // Register WinRT per-session events once per session instance
-                        if !subs.contains_key(&raw_ptr) {
+                        if let std::collections::hash_map::Entry::Vacant(e) = subs.entry(raw_ptr) {
                             let tx_m = wake_tx.clone();
                             let hm = TypedEventHandler::<
                                 GlobalSystemMediaTransportControlsSession,
@@ -778,15 +779,12 @@ pub fn spawn_media_worker(
                                 sess.PlaybackInfoChanged(&hp),
                                 sess.TimelinePropertiesChanged(&ht),
                             ) {
-                                subs.insert(
-                                    raw_ptr,
-                                    SubscribedSmtcSession {
+                                e.insert(SubscribedSmtcSession {
                                         session: sess.clone(),
                                         tok_media: tm,
                                         tok_playback: tp,
                                         tok_timeline: tt,
-                                    },
-                                );
+                                    });
                             }
                         }
 
@@ -1495,8 +1493,8 @@ fn execute_media_cmd(
                 let _ = sess.TrySkipPreviousAsync();
                 *lease = None;
             }
-            MediaCmd::SeekFraction(frac) => {
-                if top.can_seek && !top.is_live_stream && top.dur_ticks > 0 {
+            MediaCmd::SeekFraction(frac)
+                if top.can_seek && !top.is_live_stream && top.dur_ticks > 0 => {
                     let f = frac.clamp(0.0, 1.0) as f64;
                     let target_ticks = top.start_ticks + (top.dur_ticks as f64 * f) as i64;
                     let target_secs = top.duration_secs * f;
@@ -1511,7 +1509,6 @@ fn execute_media_cmd(
                         expires_at: Instant::now() + Duration::from_millis(SEEK_LEASE_MS),
                     });
                 }
-            }
             _ => {}
         },
         SessionBackend::FallbackHwnd(hwnd) => {
@@ -2180,7 +2177,7 @@ fn find_best_window_with_hwnd(
     for suf in [
         " - Brave",
         " - Google Chrome",
-        " - Microsoft​ Edge",
+        " - Microsoft\u{200B} Edge",
         " - Microsoft Edge",
         " — Mozilla Firefox",
         " - Mozilla Firefox",
@@ -2429,10 +2426,12 @@ fn detect_safe_letterbox_trim(
 /// - Preserves 2:3 movie/series posters (0.64..1.85 aspect range).
 /// - Produces BOTH a crisp hero bitmap (`<= 384x216`) AND a pre-scaled WIC Fant mini-thumbnail (`48px` tall) for razor-sharp compact pill rendering!
 /// - Un-premultiplies alpha before extracting dominant `art_tint`.
+type DecodedThumb = (IconBuffer, IconBuffer, f32, Option<(f32, f32, f32)>);
+
 fn decode_thumbnail_single_pass(
     wic: &IWICImagingFactory,
     bytes: &[u8],
-) -> Option<(IconBuffer, IconBuffer, f32, Option<(f32, f32, f32)>)> {
+) -> Option<DecodedThumb> {
     unsafe {
         let stream = wic.CreateStream().ok()?;
         stream.InitializeFromMemory(bytes).ok()?;
@@ -2550,7 +2549,7 @@ fn extract_dominant_tint(bgra_p: &[u8]) -> Option<(f32, f32, f32)> {
     let mut wg = 0.0_f64;
     let mut wb = 0.0_f64;
     let mut wsum = 0.0_f64;
-    for chunk in bgra_p.chunks_exact(4) {
+    for chunk in bgra_p.as_chunks::<4>().0 {
         let a = chunk[3];
         if a < 180 {
             continue;

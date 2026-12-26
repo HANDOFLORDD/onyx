@@ -1,6 +1,9 @@
 use crate::config::QuickAppSlot;
-use crate::icons::{extract_exe_icon, extract_shell_file_icon, IconBuffer};
-use std::collections::HashMap;
+use crate::icons::{
+    extract_exe_icon, extract_shell_file_icon, extract_shell_item_icon, extract_shell_path_icon,
+    IconBuffer,
+};
+use std::collections::{HashMap, HashSet};
 use std::os::windows::process::CommandExt;
 use std::path::Path;
 use std::process::{Command, Stdio};
@@ -8,11 +11,11 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{mpsc, Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
-use windows::core::PCWSTR;
+use windows::core::{w, PCWSTR};
 use windows::Win32::Foundation::FILETIME;
 use windows::Win32::Storage::FileSystem::GetDiskFreeSpaceExW;
 use windows::Win32::System::Com::{
-    CoCreateInstance, CoInitializeEx, CoUninitialize, CLSCTX_INPROC_SERVER,
+    CoCreateInstance, CoInitializeEx, CoTaskMemFree, CoUninitialize, CLSCTX_INPROC_SERVER,
     COINIT_APARTMENTTHREADED,
 };
 use windows::Win32::System::Power::{
@@ -28,8 +31,9 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
 };
 use windows::Win32::UI::Shell::Common::COMDLG_FILTERSPEC;
 use windows::Win32::UI::Shell::{
-    FileOpenDialog, IFileOpenDialog, ShellExecuteW, FOS_FILEMUSTEXIST, FOS_FORCEFILESYSTEM,
-    SIGDN_FILESYSPATH,
+    BHID_EnumItems, FileOpenDialog, IEnumShellItems, IFileOpenDialog, IShellItem,
+    SHCreateItemFromParsingName, ShellExecuteW, FOS_FILEMUSTEXIST, FOS_FORCEFILESYSTEM,
+    SIGDN_FILESYSPATH, SIGDN_NORMALDISPLAY, SIGDN_PARENTRELATIVEPARSING,
 };
 use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
 
@@ -92,6 +96,7 @@ impl SystemSnapshot {
         }
     }
 
+    #[allow(dead_code)]
     pub fn format_uptime(&self) -> String {
         let s = self.uptime_secs;
         let days = s / 86_400;
@@ -352,14 +357,21 @@ pub fn launch_quick_app(path: &str) {
         return;
     }
     thread::spawn(move || {
-        let op_w: Vec<u16> = "open\0".encode_utf16().collect();
-        let file_w: Vec<u16> = target.encode_utf16().chain(Some(0)).collect();
-        let dir_w: Option<Vec<u16>> = Path::new(&target)
-            .parent()
-            .and_then(|p| p.to_str())
-            .filter(|s| !s.is_empty())
-            .map(|s| s.encode_utf16().chain(Some(0)).collect());
         unsafe {
+            let hr = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
+            let need_uninit = hr.is_ok();
+            let op_w: Vec<u16> = "open\0".encode_utf16().collect();
+            let file_w: Vec<u16> = target.encode_utf16().chain(Some(0)).collect();
+            let is_shell_uri = target.to_ascii_lowercase().starts_with("shell:");
+            let dir_w: Option<Vec<u16>> = if is_shell_uri {
+                None
+            } else {
+                Path::new(&target)
+                    .parent()
+                    .and_then(|p| p.to_str())
+                    .filter(|s| !s.is_empty())
+                    .map(|s| s.encode_utf16().chain(Some(0)).collect())
+            };
             let _ = ShellExecuteW(
                 None,
                 PCWSTR(op_w.as_ptr()),
@@ -371,6 +383,9 @@ pub fn launch_quick_app(path: &str) {
                     .unwrap_or(PCWSTR::null()),
                 SW_SHOWNORMAL,
             );
+            if need_uninit {
+                CoUninitialize();
+            }
         }
     });
 }
@@ -385,7 +400,7 @@ pub fn pick_quick_app_dialog() -> Option<(String, String)> {
         let result = (|| -> Option<(String, String)> {
             let dialog: IFileOpenDialog =
                 CoCreateInstance(&FileOpenDialog, None, CLSCTX_INPROC_SERVER).ok()?;
-            let title_w: Vec<u16> = "Choose an app for Onyx Quick Launch\0"
+            let title_w: Vec<u16> = "Choose an app for RustyNotch Quick Launch\0"
                 .encode_utf16()
                 .collect();
             let _ = dialog.SetTitle(PCWSTR(title_w.as_ptr()));
@@ -470,8 +485,266 @@ pub fn derive_app_label(path: &str) -> String {
     }
 }
 
+/// An installed Windows app discovered via `shell:AppsFolder` (Win32 + MSIX/Store) with real logo.
+#[derive(Clone, Debug)]
+pub struct InstalledApp {
+    pub name: String,
+    pub launch_target: String,
+    pub icon_key: String,
+}
+
 pub fn dock_slot_icon_key(slot: usize) -> String {
     format!("dock_slot_{}", slot)
+}
+
+/// Popular everyday apps ranked first in Onyx's Quick-App Picker so Brave/Chrome/Steam/Discord/Spotify
+/// sit right at the top without hunting through system folders!
+fn app_priority_rank(name_low: &str) -> u32 {
+    const POPULAR: &[&str] = &[
+        "brave",
+        "google chrome",
+        "chrome",
+        "firefox",
+        "mozilla firefox",
+        "microsoft edge",
+        "steam",
+        "discord",
+        "spotify",
+        "visual studio code",
+        "terminal",
+        "windows terminal",
+        "file explorer",
+        "obsidian",
+        "notion",
+        "obs studio",
+        "vlc media player",
+        "telegram",
+        "whatsapp",
+        "epic games",
+        "calculator",
+        "notepad",
+        "paint",
+        "task manager",
+        "settings",
+        "snipping tool",
+        "blender",
+        "figma",
+        "powershell",
+    ];
+    for (i, &p) in POPULAR.iter().enumerate() {
+        if name_low == p || name_low.starts_with(p) {
+            return i as u32;
+        }
+    }
+    1000
+}
+
+fn should_skip_discovered_app(name_low: &str) -> bool {
+    if name_low.len() < 2 {
+        return true;
+    }
+    const NOISE: &[&str] = &[
+        "uninstall",
+        "readme",
+        "manual",
+        "documentation",
+        "release notes",
+        "help",
+        "license",
+        "on the web",
+        "website",
+        "module docs",
+        "idle (python",
+        "developer command prompt",
+        "developer powershell",
+        "x64 native tools",
+        "x86 native tools",
+        "x64_x86",
+        "x86_x64",
+        "remote debugger",
+        "onyx",
+        "get started",
+        "tips",
+        "feedback hub",
+        "mixed reality",
+        "support center",
+        "application verifier",
+    ];
+    NOISE.iter().any(|n| name_low.contains(n))
+}
+
+/// Enumerates installed Windows desktop & Store apps from `shell:AppsFolder` WITH their real 48×48 logos.
+/// Designed to run once on a background STA thread (typically ~120-260ms).
+pub fn discover_installed_apps() -> (Vec<InstalledApp>, Vec<(String, IconBuffer)>) {
+    unsafe {
+        let hr = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
+        let need_uninit = hr.is_ok();
+
+        struct RawEntry {
+            name: String,
+            target: String,
+            icon: Option<IconBuffer>,
+            rank: u32,
+        }
+
+        let mut raw_list: Vec<RawEntry> = Vec::new();
+        let mut seen: HashSet<String> = HashSet::new();
+
+        if let Ok(folder) =
+            SHCreateItemFromParsingName::<_, _, IShellItem>(w!("shell:AppsFolder"), None)
+        {
+            if let Ok(enum_items) = folder.BindToHandler::<_, IEnumShellItems>(None, &BHID_EnumItems)
+            {
+                let mut buf: [Option<IShellItem>; 1] = [None];
+                let mut fetched: u32 = 0;
+                while enum_items.Next(&mut buf, Some(&mut fetched)).is_ok() && fetched > 0 {
+                    let Some(item) = buf[0].take() else {
+                        continue;
+                    };
+                    let Ok(name_pw) = item.GetDisplayName(SIGDN_NORMALDISPLAY) else {
+                        continue;
+                    };
+                    let name = name_pw.to_string().unwrap_or_default().trim().to_string();
+                    CoTaskMemFree(Some(name_pw.0 as *const _));
+
+                    let low = name.to_ascii_lowercase();
+                    if should_skip_discovered_app(&low) || !seen.insert(low.clone()) {
+                        continue;
+                    }
+
+                    let Ok(id_pw) = item.GetDisplayName(SIGDN_PARENTRELATIVEPARSING) else {
+                        continue;
+                    };
+                    let aumid = id_pw.to_string().unwrap_or_default().trim().to_string();
+                    CoTaskMemFree(Some(id_pw.0 as *const _));
+                    let aumid_low = aumid.to_ascii_lowercase();
+                    if aumid.is_empty()
+                        || aumid_low.starts_with("http://")
+                        || aumid_low.starts_with("https://")
+                    {
+                        continue;
+                    }
+
+                    let icon = extract_shell_item_icon(&item, 48);
+                    // Only include apps with a real visible icon (skips broken/stub entries!)
+                    if icon.is_none() {
+                        continue;
+                    }
+
+                    let rank = app_priority_rank(&low);
+                    raw_list.push(RawEntry {
+                        name,
+                        target: format!("shell:AppsFolder\\{}", aumid),
+                        icon,
+                        rank,
+                    });
+                }
+            }
+        }
+
+        if need_uninit {
+            CoUninitialize();
+        }
+
+        raw_list.sort_by(|a, b| {
+            a.rank
+                .cmp(&b.rank)
+                .then_with(|| a.name.to_ascii_lowercase().cmp(&b.name.to_ascii_lowercase()))
+        });
+
+        let mut apps = Vec::with_capacity(raw_list.len());
+        let mut icons = Vec::with_capacity(raw_list.len());
+        for (i, entry) in raw_list.into_iter().enumerate() {
+            let icon_key = format!("picker_app_{}", i);
+            if let Some(buf) = entry.icon {
+                icons.push((icon_key.clone(), buf));
+            }
+            apps.push(InstalledApp {
+                name: entry.name,
+                launch_target: entry.target,
+                icon_key,
+            });
+        }
+        (apps, icons)
+    }
+}
+
+/// Resolves real official icon for Windows Store App Execution Aliases (like `WindowsApps\wt.exe`)
+/// by matching the app in `shell:AppsFolder` instead of returning Windows' ugly generic blue window!
+fn extract_windowsapps_alias_icon(path: &str) -> Option<IconBuffer> {
+    let stem = Path::new(path)
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    let wanted_terms: &[&str] = match stem.as_str() {
+        "wt" | "windowsterminal" => &["microsoft.windowsterminal", "terminal"],
+        "spotify" => &["spotifyab.spotifymusic", "spotify"],
+        "whatsapp" => &["whatsapp"],
+        "notepad" => &["microsoft.windowsnotepad", "notepad"],
+        "mspaint" => &["microsoft.paint", "paint"],
+        "calc" | "calculator" => &["microsoft.windowscalculator", "calculator"],
+        other => {
+            if other.is_empty() {
+                return None;
+            }
+            return extract_shell_path_icon(path, 48);
+        }
+    };
+
+    unsafe {
+        let hr = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
+        let need_uninit = hr.is_ok();
+        let mut found = None;
+
+        if let Ok(folder) =
+            SHCreateItemFromParsingName::<_, _, IShellItem>(w!("shell:AppsFolder"), None)
+        {
+            if let Ok(enum_items) = folder.BindToHandler::<_, IEnumShellItems>(None, &BHID_EnumItems)
+            {
+                let mut buf: [Option<IShellItem>; 1] = [None];
+                let mut fetched: u32 = 0;
+                while enum_items.Next(&mut buf, Some(&mut fetched)).is_ok() && fetched > 0 {
+                    let Some(item) = buf[0].take() else {
+                        continue;
+                    };
+                    let name = item
+                        .GetDisplayName(SIGDN_NORMALDISPLAY)
+                        .ok()
+                        .map(|pw| {
+                            let s = pw.to_string().unwrap_or_default();
+                            CoTaskMemFree(Some(pw.0 as *const _));
+                            s.to_ascii_lowercase()
+                        })
+                        .unwrap_or_default();
+                    let aumid = item
+                        .GetDisplayName(SIGDN_PARENTRELATIVEPARSING)
+                        .ok()
+                        .map(|pw| {
+                            let s = pw.to_string().unwrap_or_default();
+                            CoTaskMemFree(Some(pw.0 as *const _));
+                            s.to_ascii_lowercase()
+                        })
+                        .unwrap_or_default();
+
+                    if wanted_terms
+                        .iter()
+                        .any(|t| aumid.contains(t) || name == *t || name == format!("windows {}", t))
+                    {
+                        if let Some(ico) = extract_shell_item_icon(&item, 48) {
+                            found = Some(ico);
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+
+        if need_uninit {
+            CoUninitialize();
+        }
+        found
+    }
 }
 
 pub fn extract_quick_app_icon(path: &str) -> Option<IconBuffer> {
@@ -479,7 +752,18 @@ pub fn extract_quick_app_icon(path: &str) -> Option<IconBuffer> {
     if p.is_empty() {
         return None;
     }
-    extract_exe_icon(p, 0).or_else(|| extract_shell_file_icon(p))
+    let low = p.to_ascii_lowercase();
+    if low.starts_with("shell:") {
+        return extract_shell_path_icon(p, 48);
+    }
+    if low.contains("\\windowsapps\\") {
+        if let Some(ico) = extract_windowsapps_alias_icon(p) {
+            return Some(ico);
+        }
+    }
+    extract_exe_icon(p, 0)
+        .or_else(|| extract_shell_path_icon(p, 48))
+        .or_else(|| extract_shell_file_icon(p))
 }
 
 pub fn trigger_snip() {
@@ -517,4 +801,44 @@ pub fn load_dock_app_icons(slots: &[QuickAppSlot]) -> HashMap<String, IconBuffer
         }
     }
     map
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    #[ignore]
+    fn discover_apps_live_smoke() {
+        let (apps, icons) = discover_installed_apps();
+        println!("DISCOVERED_APPS={} ICONS={}", apps.len(), icons.len());
+        for a in apps.iter().take(20) {
+            println!("  [{}] {} -> {}", a.icon_key, a.name, a.launch_target);
+        }
+        assert!(!apps.is_empty(), "should discover installed Windows apps");
+        assert!(!icons.is_empty(), "should extract real full-color logos");
+
+        // Verify persisted `shell:AppsFolder\<AUMID>` targets ALSO resolve logos on restart!
+        let mut restart_ok = 0usize;
+        for a in apps.iter().take(10) {
+            let ico = extract_quick_app_icon(&a.launch_target);
+            if ico.is_some() {
+                restart_ok += 1;
+            } else {
+                println!("  [WARN restart icon miss] {} -> {}", a.name, a.launch_target);
+            }
+        }
+        println!("RESTART_ICON_RESOLVE={}/10", restart_ok);
+        assert!(restart_ok >= 8, "shell:AppsFolder targets should resolve icons on restart");
+
+        if let Ok(local) = std::env::var("LOCALAPPDATA") {
+            let wt = format!(r"{}\Microsoft\WindowsApps\wt.exe", local);
+            let wt_ico = extract_quick_app_icon(&wt);
+            println!(
+                "WT_ICON: {:?}",
+                wt_ico.as_ref().map(|b| (b.0, b.1, b.2.len()))
+            );
+            assert!(wt_ico.is_some(), "should resolve real Windows Terminal logo");
+        }
+    }
 }

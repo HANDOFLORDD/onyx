@@ -58,7 +58,7 @@ impl VaultEngine {
                     created: "Today".to_string(),
                 },
                 QuickNote {
-                    text: "Ship Onyx v4.4 material themes".to_string(),
+                    text: "Ship RustyNotch v5.0 Beta".to_string(),
                     done: true,
                     created: "Today".to_string(),
                 },
@@ -175,11 +175,8 @@ impl VaultEngine {
         self.clips.retain(|c| c.pinned);
     }
 
-    /// Capture current clipboard text directly as a persistent Quick Note!
-    pub fn add_note_from_clipboard(&mut self) -> bool {
-        let Some(raw) = read_clipboard_text() else {
-            return false;
-        };
+    /// Add a task/note directly from manual text input (or from a clipboard item).
+    pub fn add_note_text(&mut self, raw: &str) -> bool {
         let cleaned = raw
             .lines()
             .map(str::trim)
@@ -203,6 +200,22 @@ impl VaultEngine {
         }
         self.save_notes();
         true
+    }
+
+    /// Promote an existing Clipboard Vault entry straight into the To-Do list!
+    pub fn add_clip_to_notes(&mut self, idx: usize) -> bool {
+        let Some(text) = self.clips.get(idx).map(|c| c.text.clone()) else {
+            return false;
+        };
+        self.add_note_text(&text)
+    }
+
+    /// Capture current clipboard text directly as a persistent Quick Note!
+    pub fn add_note_from_clipboard(&mut self) -> bool {
+        let Some(raw) = read_clipboard_text() else {
+            return false;
+        };
+        self.add_note_text(&raw)
     }
 
     pub fn toggle_note_done(&mut self, idx: usize) {
