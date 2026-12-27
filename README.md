@@ -17,7 +17,7 @@
 
 [![Listed on Rustyard](https://rustyard.store/badge.svg)](https://rustyard.store/apps/onyx/)
 
-[Download Latest Beta (v5.0.0)](https://github.com/HANDOFLORDD/rustynotch/releases/latest) · [Rustyard Store](https://rustyard.store/apps/onyx/) · [Showcase](#unified-velvet-glass--pure-oled) · [Features](#everything-inside-the-notch) · [Report a Bug](https://github.com/HANDOFLORDD/rustynotch/issues) · [FAQ](#faq)
+[Website](https://handoflordd.github.io/#rustynotch) · [Download Latest Beta (v5.0.0)](https://github.com/HANDOFLORDD/rustynotch/releases/latest) · [Rustyard Store](https://rustyard.store/apps/onyx/) · [Showcase](#unified-velvet-glass--pure-oled) · [Engineering Blog](https://handoflordd.github.io/blog/pure-rust-windows-apps.html) · [FAQ](#faq)
 
 <br />
 
@@ -102,7 +102,7 @@ Grab the latest Windows 10/11 (x64) build from [**GitHub Releases**](https://git
 5. **Scoop (CLI):**
    ```powershell
    scoop bucket add handoflordd https://github.com/HANDOFLORDD/scoop-bucket
-   scoop install handoflordd/onyx
+   scoop install handoflordd/rustynotch
    ```
 
 > **SmartScreen note:** Because RustyNotch is an independent free open-source project without a paid EV code-signing certificate, Windows SmartScreen may show a one-time *"More info → Run anyway"* prompt on first launch. Every official release is built in GitHub Actions with **GitHub Build Provenance Attestation** and `SHA256SUMS.txt`, or you can compile straight from source in under 30 seconds below.
@@ -217,6 +217,17 @@ All user preferences, focus history, and caches are stored locally under `%APPDA
 - **Have a feature idea or UX tweak?** Tell us in [Issues](https://github.com/HANDOFLORDD/rustynotch/issues) — community feedback shapes every release.
 - **Want to contribute?** Pull requests for fixes, polish, and new integrations are always welcome!
 - **Enjoying RustyNotch?** Drop a **⭐ Star on GitHub** to help more Windows users discover lightweight native Rust apps!
+
+---
+
+## More Pure-Rust Windows Apps (The Rusty Suite)
+
+Replacing gigabytes of bloated Electron &amp; vendor suites with tiny, zero-telemetry GPL-3.0 Rust apps — see all three at [**handoflordd.github.io**](https://handoflordd.github.io/):
+
+| App | What It Replaces | Highlights |
+| --- | --- | --- |
+| **[LumenRGB](https://github.com/HANDOFLORDD/lumenrgb)** | SignalRGB · Corsair iCUE · Armoury Crate · Synapse | **~2–5 MB tray RAM**, **708+ native USB HID devices** &amp; 4 DDR4/DDR5 RAM families via anti-cheat safe **PawnIO**, 60 FPS Oklab shaders, zero subscriptions |
+| **[RustyStreams](https://github.com/HANDOFLORDD/rustystreams)** | Official Stremio Desktop (Electron / WebView2) | Pure Rust + Slint + lazy `libmpv` — **3–4× faster launch (~0.2s)**, **~92% less idle RAM**, zero login wall, 1-click offline Stremio migration &amp; OLED UI |
 
 ### License
 
